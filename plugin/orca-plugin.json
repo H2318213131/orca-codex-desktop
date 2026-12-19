@@ -1,0 +1,20 @@
+{
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "codex-desktop-bridge",
+  "name": "Codex Desktop",
+  "description": "连接已打开的本机 Codex Desktop，查看项目、聊天与侧聊。可在插件设置中允许手动发送。",
+  "version": "0.1.0",
+  "engines": { "orca": ">=1.4.295" },
+  "pluginApi": 1,
+  "main": "worker/main.mjs",
+  "contributes": {
+    "panels": [
+      { "id": "conversations", "title": "Codex Desktop", "icon": "bot", "entry": "src/panel.tsx", "ui": "components" }
+    ],
+    "settings": [
+      { "key": "allowSend", "title": "允许在独立面板发送消息", "description": "仅限手动发送。新聊天会出现在官方 Desktop，可能消耗额度。此开关只控制本面板。", "type": "boolean", "default": false }
+    ]
+  },
+  "capabilities": [{ "kind": "settings:own" }]
+}

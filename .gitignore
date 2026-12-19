@@ -1,0 +1,10 @@
+/workspace/
+/node_modules/
+/.cache/
+**/.orca/
+*.log
+.env*
+.runtime/
+*.local.json
+Thumbs.db
+.DS_Store

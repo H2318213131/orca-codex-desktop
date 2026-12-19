@@ -1,0 +1,5 @@
+* text=auto eol=lf
+host/*.patch -text
+adapter/** -text
+launcher/** -text
+plugin/runtime/** -text

@@ -1,0 +1,361 @@
+diff --git a/src/main/ai-vault/local-codex-collaboration.ts b/src/main/ai-vault/local-codex-collaboration.ts
+index 752ba4f7c65870cdcc0e1c98f8dba568eb42571f..0717400fb52b72ae8d17d3e0ae68a92b78000e72 100644
+--- a/src/main/ai-vault/local-codex-collaboration.ts
++++ b/src/main/ai-vault/local-codex-collaboration.ts
+@@ -106,6 +106,12 @@ export function createCodexCollaboration(config = settings, archived = isCodexAr
+     },
+     set,
+     revoke,
++    revokeAll() {
++      opening.clear()
++      for (const binding of active.values()) {
++        revoke(binding.thread)
++      }
++    },
+     check,
+     read,
+     list: () => [...active.values()],
+diff --git a/src/main/ai-vault/local-codex-connection.ts b/src/main/ai-vault/local-codex-connection.ts
+index a7f0666116319cc16080fa0102385b17adf77fba..8a6215397506d994d75fe7bfd6a3b81eb5cd1ff1 100644
+--- a/src/main/ai-vault/local-codex-connection.ts
++++ b/src/main/ai-vault/local-codex-connection.ts
+@@ -225,6 +225,18 @@ type Connection = {
+ }
+ let current: Connection | undefined
+ 
++export function closeDesktopPeer() {
++  const entry = current
++  current = undefined
++  if (entry) {
++    clearTimeout(entry.idle)
++    void entry.opening.then(
++      (peer) => peer.close(),
++      () => undefined
++    )
++  }
++}
++
+ export async function acquireDesktopPeer(verifier: string, port: number): Promise<DesktopPeer> {
+   const key = JSON.stringify([verifier, port])
+   if (current?.key !== key) {
+diff --git a/src/main/ai-vault/local-codex-mobile-access.ts b/src/main/ai-vault/local-codex-mobile-access.ts
+index 1a566dba6250becca025417e8443665c20ef70aa..c566f1d494385763cc167ccd02762cd0589ad417 100644
+--- a/src/main/ai-vault/local-codex-mobile-access.ts
++++ b/src/main/ai-vault/local-codex-mobile-access.ts
+@@ -1,5 +1,8 @@
++import { codexPluginEnabled } from './codex-plugin'
++
+ export function mobileCodexReadEnabled() {
+   return (
++    codexPluginEnabled() &&
+     process.env.ORCA_LOCAL_CODEX_MOBILE_READ === '1' &&
+     process.env.ORCA_LOCAL_CODEX_CATALOG_READ === '1' &&
+     !!process.env.ORCA_LOCAL_CODEX_HISTORY_HOME
+diff --git a/src/main/ai-vault/local-codex-notifications.ts b/src/main/ai-vault/local-codex-notifications.ts
+index 97e5571861b9ebed12e8c678978412367f9b583c..7e37da90caaae4bd4236aa002ff6bd8a4754e004 100644
+--- a/src/main/ai-vault/local-codex-notifications.ts
++++ b/src/main/ai-vault/local-codex-notifications.ts
+@@ -1,3 +1,6 @@
++import { codexPluginEnabled, onCodexPluginChange } from './codex-plugin'
++import { codexCollaboration } from './local-codex-collaboration'
++import { closeDesktopPeer } from './local-codex-connection'
+ import { compactIdle } from './local-codex-auto'
+ import { updateActiveCodex } from './local-codex-active'
+ import { refreshDesktopMail } from './local-codex-mail'
+@@ -41,16 +44,28 @@ export function watchCodexNotifications(
+   changed: () => void = () => {},
+   runtime?: OrcaRuntimeService
+ ) {
+-  const registerProjects = runtime && createProjectRegistration(runtime)
++  const registerProjects =
++    runtime && createProjectRegistration(runtime, undefined, codexPluginEnabled)
+   let previous: LocalCodexList | undefined
+   const seen = new Set<string>()
+   const started = Date.now()
+   let stopped = false
+   let timer: NodeJS.Timeout | undefined
++  const unsubscribe = onCodexPluginChange((enabled) => {
++    if (!enabled) {
++      previous = undefined
++      codexCollaboration.revokeAll()
++      closeDesktopPeer()
++      updateActiveCodex(undefined, changed)
++    }
++  })
+   async function poll() {
+     try {
++      if (!codexPluginEnabled()) {
++        return
++      }
+       const current = await localCodexHistory().list()
+-      if (stopped) {
++      if (stopped || !codexPluginEnabled()) {
+         return
+       }
+       updateActiveCodex(current, changed)
+@@ -68,7 +83,7 @@ export function watchCodexNotifications(
+         : []
+       previous = current
+       for (const event of events) {
+-        if (stopped) {
++        if (stopped || !codexPluginEnabled()) {
+           return
+         }
+         const id = event.notificationId
+@@ -97,6 +112,7 @@ export function watchCodexNotifications(
+   }
+   void poll()
+   return () => {
++    unsubscribe()
+     stopped = true
+     updateActiveCodex(undefined, changed)
+     clearTimeout(timer)
+diff --git a/src/main/ai-vault/local-codex-project-registration.ts b/src/main/ai-vault/local-codex-project-registration.ts
+index a23b49937a0a56ba66aeb1cd60f1691c58a5f409..4e564616e2afbe04e985f51318f45a14fe9f57fe 100644
+--- a/src/main/ai-vault/local-codex-project-registration.ts
++++ b/src/main/ai-vault/local-codex-project-registration.ts
+@@ -39,7 +39,8 @@ async function projectKind(root: string) {
+ // The profile opts in independently of the sidebar view. Keep registered roots after manual removal.
+ export function createProjectRegistration(
+   runtime: Registration,
+-  file = join(getAppEnvironment().getPath('userData'), 'codex-workspace-projects.json')
++  file = join(getAppEnvironment().getPath('userData'), 'codex-workspace-projects.json'),
++  isActive: () => boolean = () => true
+ ) {
+   let known: Set<string> | null | undefined
+   let busy = false
+@@ -83,6 +84,9 @@ export function createProjectRegistration(
+               retryAt.set(key, Date.now() + 60_000)
+               continue
+             }
++            if (!isActive()) {
++              return
++            }
+             await runtime.addRepo(root, kind, 'local', project.name, { preserveExistingKind: true })
+           }
+           await writeFile(`${file}.tmp`, JSON.stringify([...known, key]), { mode: 0o600 })
+diff --git a/src/main/ai-vault/local-codex-verified.ts b/src/main/ai-vault/local-codex-verified.ts
+index 9a3d5407dd3d9f328fb3c9cdc5d975d86b77510c..939330622e9d5fc0399a25c4d03527fdd64ee9e8 100644
+--- a/src/main/ai-vault/local-codex-verified.ts
++++ b/src/main/ai-vault/local-codex-verified.ts
+@@ -1,3 +1,4 @@
++import { pluginTicket } from './codex-plugin'
+ import type { Interaction } from '../../shared/ai-vault/contracts/local-codex-questions'
+ import { isAbsolute, join, resolve } from 'node:path'
+ import { getAppEnvironment } from '../../shared/app-lifecycle/app-environment'
+@@ -26,12 +27,23 @@ export function settings() {
+   ) {
+     throw unavailable()
+   }
++  const check = pluginTicket()
+   const app = getAppEnvironment()
+   const verifier = join(app.getAppPath(), '..', 'scripts', 'native-codex', 'verify.ps1')
+   return {
+     home,
+     receipts: join(app.getPath('userData'), 'local-codex-receipts'),
+-    connect: () => acquireDesktopPeer(verifier, port)
++    connect: async () => {
++      check()
++      const peer = await acquireDesktopPeer(verifier, port)
++      const call: Call = async (method, params) => {
++        check()
++        const result = await peer.call(method, params)
++        check()
++        return result
++      }
++      return { call, close: peer.close }
++    }
+   }
+ }
+ 
+diff --git a/src/main/ipc/ai-vault/local-codex-ipc.ts b/src/main/ipc/ai-vault/local-codex-ipc.ts
+index 59f926259c5b6ba27e883a429b96ff6a812b8e19..4b40acc903bd82dbab9ae6e55e99d763217fff46 100644
+--- a/src/main/ipc/ai-vault/local-codex-ipc.ts
++++ b/src/main/ipc/ai-vault/local-codex-ipc.ts
+@@ -1,8 +1,19 @@
++import { pluginTicket } from '../../ai-vault/codex-plugin'
+ import { shell } from 'electron'
+ import type { IpcHandleRegistrar } from '../lazy-ipc-handle-group'
+ import type { RuntimeStore } from '../../runtime/construction/runtime-store-contract'
+ 
+-export function registerLocalCodexHistory(ipc: IpcHandleRegistrar, store?: RuntimeStore) {
++export function registerLocalCodexHistory(registrar: IpcHandleRegistrar, store?: RuntimeStore) {
++  const ipc: IpcHandleRegistrar = {
++    handle(channel, listener) {
++      registrar.handle(channel, async (event, ...args) => {
++        const check = pluginTicket()
++        const result = await listener(event, ...args)
++        check()
++        return result
++      })
++    }
++  }
+   ipc.handle('aiVault:localCodexWake', async (_event, id, session, enabled) =>
+     (await import('../../ai-vault/local-codex-collaboration')).codexCollaboration.wake(
+       id,
+diff --git a/src/main/ipc/register-core-handlers/register-core-handlers.ts b/src/main/ipc/register-core-handlers/register-core-handlers.ts
+index 5eb579ceb97f4164fc1f54cb5f7042bfe11d17f2..7b711f3eb086c84adb0b9988e2e0b98abea5bb3e 100644
+--- a/src/main/ipc/register-core-handlers/register-core-handlers.ts
++++ b/src/main/ipc/register-core-handlers/register-core-handlers.ts
+@@ -1,4 +1,5 @@
+ import { app } from 'electron'
++import { registerCodexPluginLifecycle } from '../ai-vault/codex-plugin-lifecycle'
+ import { registerAppHandlers } from '../app'
+ import { canCreateWslHostService } from '../wsl/wsl-host-service-availability'
+ import { registerNonWindowsWslIpcStubs } from '../wsl/non-windows-wsl-ipc-stubs'
+@@ -122,6 +123,7 @@ export async function registerCoreHandlers(
+       registerLazyCrashReportingHandlers(crashReports)
+     }
+     registerStatsHandlers(stats)
++    registerCodexPluginLifecycle(pluginService)
+     registerNotificationHandlers(store, runtime)
+     registerSettingsHandlers(store, agentAwakeService)
+     registerLazySkillsHandlers(store, runtime)
+diff --git a/src/main/plugins/workers/parent-process/plugin-host-process.ts b/src/main/plugins/workers/parent-process/plugin-host-process.ts
+index 8e6763bffa089548aab8ac57a076fd349e9ad7e4..74cf2bdf6973bdd0f2caf7b688f2cc53e0bd593b 100644
+--- a/src/main/plugins/workers/parent-process/plugin-host-process.ts
++++ b/src/main/plugins/workers/parent-process/plugin-host-process.ts
+@@ -53,7 +53,12 @@ export async function startPluginWorker(
+   const child: ChildProcess = fork(entryPath, [], {
+     cwd: dirname(process.execPath),
+     // Scrub shell-exported secrets; ELECTRON_RUN_AS_NODE runs the Electron binary as Node.
+-    env: pluginWorkerEnv(),
++    env: {
++      ...pluginWorkerEnv(),
++      ...(pluginId === 'local.codex-desktop-bridge' && process.env.ORCA_LOCAL_CODEX_HISTORY_HOME
++        ? { ORCA_CODEX_DESKTOP_ROOT: process.env.ORCA_LOCAL_CODEX_HISTORY_HOME }
++        : {})
++    },
+     // Parent inspector/loader flags must not execute inside third-party workers.
+     execArgv: [],
+     // Default JSON serialization rejects supported structured-clone payloads (BigInt, cycles, maps).
+diff --git a/src/main/runtime/rpc/methods/history/local-codex-mobile.test.ts b/src/main/runtime/rpc/methods/history/local-codex-mobile.test.ts
+index cd7970880992fffce539444993acfd7ffbbe6494..447a170bfa26fedb150ba16a0ddadea91242ac52 100644
+--- a/src/main/runtime/rpc/methods/history/local-codex-mobile.test.ts
++++ b/src/main/runtime/rpc/methods/history/local-codex-mobile.test.ts
+@@ -1,6 +1,8 @@
+ import { afterEach, expect, it, vi } from 'vitest'
++import * as plugin from '../../../../ai-vault/codex-plugin'
+ import { canReadMobileCodex, codexDownload } from './local-codex-mobile'
+ afterEach(() => {
++  vi.restoreAllMocks()
+   vi.unstubAllEnvs()
+ })
+ it('limits local history to an opted-in directly paired personal phone', () => {
+@@ -13,6 +15,8 @@ it('limits local history to an opted-in directly paired personal phone', () => {
+     pairedDeviceId: 'phone',
+     caller: { kind: 'paired-device', deviceId: 'phone' }
+   }
++  expect(canReadMobileCodex(phone)).toBe(false)
++  vi.spyOn(plugin, 'codexPluginEnabled').mockReturnValue(true)
+   expect(canReadMobileCodex(phone)).toBe(true)
+   for (const override of [
+     { callerScope: undefined },
+diff --git a/src/preload/api/ai-vault/ai-vault-bridge.ts b/src/preload/api/ai-vault/ai-vault-bridge.ts
+index cd227c12417002027c403b62374a45c9ce837509..9be499f7fa13642ab6f7fe092c2d9e6057d64d71 100644
+--- a/src/preload/api/ai-vault/ai-vault-bridge.ts
++++ b/src/preload/api/ai-vault/ai-vault-bridge.ts
+@@ -43,6 +43,13 @@ function searchClient(
+ 
+ export const aiVaultApi = {
+   localCodex: {
++    pluginActive: () => ipcRenderer.invoke('aiVault:codexPluginActive'),
++    onPluginChanged: (listener) => {
++      const receive = (_event: Electron.IpcRendererEvent, enabled: boolean) =>
++        listener(enabled === true)
++      ipcRenderer.on('aiVault:codexPluginChanged', receive)
++      return () => ipcRenderer.removeListener('aiVault:codexPluginChanged', receive)
++    },
+     image: (id, key, offset) => ipcRenderer.invoke('aiVault:localCodexImage', id, key, offset),
+     historyWindow: (id, before) =>
+       ipcRenderer.invoke('aiVault:localCodexHistoryWindow', id, before),
+diff --git a/src/renderer/src/components/native-chat/open-workspace-codex.ts b/src/renderer/src/components/native-chat/open-workspace-codex.ts
+index fb8ca331a46bea1aa0aba486d5fc06daed1a7de8..0b0974e398bc9ef5765cd0e6124316628446acfb 100644
+--- a/src/renderer/src/components/native-chat/open-workspace-codex.ts
++++ b/src/renderer/src/components/native-chat/open-workspace-codex.ts
+@@ -13,6 +13,7 @@ import { translate, getIntlLocale } from '@/i18n/i18n'
+ export function workspaceCodexPath(id: string) {
+   const state = useAppStore.getState()
+   if (
++    !useCodexCatalog.getState().open ||
+     !window.api?.aiVault?.localCodex?.manage ||
+     !window.api.aiVault.localCodex.send ||
+     isFloatingWorkspaceId(id) ||
+diff --git a/src/renderer/src/components/native-chat/use-local-codex-notices.ts b/src/renderer/src/components/native-chat/use-local-codex-notices.ts
+index 7fd69317f63a770ac3f94a9bb2880ad351a3271e..690ab2d96329daaccd81620458ba475a531b3cca 100644
+--- a/src/renderer/src/components/native-chat/use-local-codex-notices.ts
++++ b/src/renderer/src/components/native-chat/use-local-codex-notices.ts
+@@ -98,6 +98,7 @@ export function useLocalCodexNotices(
+       useCodexCatalog.setState({
+         list: undefined,
+         cards: [],
++        placements: undefined,
+         open: undefined,
+         mark: undefined,
+         refresh: undefined
+diff --git a/src/renderer/src/components/native-chat/use-local-codex-workspace-selection.ts b/src/renderer/src/components/native-chat/use-local-codex-workspace-selection.ts
+index bf4f6ab1af6a1aa2dbefe682335fbf197ae69cfa..41b5acbe78002359b041288f562cf0bac3d03acb 100644
+--- a/src/renderer/src/components/native-chat/use-local-codex-workspace-selection.ts
++++ b/src/renderer/src/components/native-chat/use-local-codex-workspace-selection.ts
+@@ -1,6 +1,7 @@
+ import { useState, useCallback, useEffect, useMemo } from 'react'
+ import type { LocalCodexThread } from '../../../../shared/ai-vault/contracts/local-codex-history'
+ import { useLocalCodexNotices } from './use-local-codex-notices'
++import { useCodexPlugin } from './use-codex-plugin'
+ import { useLocalCodexTabs } from './LocalCodexTabs'
+ import { useAppStore } from '@/store'
+ import type { AppChromeLayout } from '@/app-shell/chrome/use-app-chrome-layout'
+@@ -22,7 +23,12 @@ export function useLocalCodexWorkspaceSelection(layout: AppChromeLayout) {
+     },
+     [visit]
+   )
+-  const api = window.api?.aiVault?.localCodex
++  const api = useCodexPlugin(window.api?.aiVault?.localCodex)
++  useEffect(() => {
++    if (!api) {
++      close()
++    }
++  }, [api, close])
+   const reading =
+     layout.activeView === 'terminal' && !layout.creationLayoutActive && selected !== null && !!api
+   const { unread, open } = useLocalCodexNotices(
+@@ -40,5 +46,5 @@ export function useLocalCodexWorkspaceSelection(layout: AppChromeLayout) {
+     }),
+     [reading, selected, open, close, unread]
+   )
+-  return { api, selection, reading, selected, close, tabs, explorerMount }
++  return { api, selection: api ? selection : null, reading, selected, close, tabs, explorerMount }
+ }
+diff --git a/src/renderer/src/components/new-workspace/composer/use-composer-agent-choice.ts b/src/renderer/src/components/new-workspace/composer/use-composer-agent-choice.ts
+index 6679c43e479e8125c4bb90e7289e80d6635ce20c..02155e29d45c44706f24ae09f143e8395d10e29d 100644
+--- a/src/renderer/src/components/new-workspace/composer/use-composer-agent-choice.ts
++++ b/src/renderer/src/components/new-workspace/composer/use-composer-agent-choice.ts
+@@ -1,4 +1,5 @@
+ import { useState } from 'react'
++import { useCodexCatalog } from '@/components/native-chat/local-codex-agents'
+ import { useAppStore } from '@/store/index'
+ import type { ComposerCardProps } from '@/hooks/useComposerState'
+ import type { ComposerModalData } from './composer-modal-data'
+@@ -44,7 +45,9 @@ export function useComposerAgentChoice(
+   const disabledTuiAgents = observation.preferences.disabledTuiAgents
+   // Pending discovery preserves the existing catalog fallback; current facts settle the default.
+   const [desktopTarget, pickDesktop] = useState<string>()
++  const connected = useCodexCatalog((state) => !!state.open)
+   const allowDesktop =
++    connected &&
+     !!window.api?.aiVault?.localCodex?.manage &&
+     !!window.api.aiVault.localCodex.send &&
+     cardProps.agentRows?.detectionTarget?.kind === 'local' &&
+diff --git a/src/shared/ai-vault/contracts/local-codex-history.ts b/src/shared/ai-vault/contracts/local-codex-history.ts
+index e8e446a27905452414a2804aee10fd7637c4eb99..55dbb3f1cba6d8cf99dcf58b14a11fea755de31a 100644
+--- a/src/shared/ai-vault/contracts/local-codex-history.ts
++++ b/src/shared/ai-vault/contracts/local-codex-history.ts
+@@ -174,6 +174,8 @@ export type LocalCodexChange =
+   | { kind: 'archive'; id: string; archived: boolean }
+   | { kind: 'project' | 'thread'; id: string; target: string; after: boolean }
+ export type LocalCodexHistoryApi = {
++  pluginActive?(): Promise<boolean>
++  onPluginChanged?(listener: (enabled: boolean) => void): () => void
+   collaboration?(id: string, enabled?: boolean): Promise<string | null>
+   coordinatorWake?(id: string, session: string, enabled?: boolean): Promise<boolean>
+   image?(id: string, key: string, offset: number): Promise<OriginalChunk>
