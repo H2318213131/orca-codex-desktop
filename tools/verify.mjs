@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
-import {readFileSync, readdirSync, existsSync, realpathSync} from 'node:fs'
+import {readFileSync, readdirSync, existsSync, realpathSync, lstatSync} from 'node:fs'
 import {dirname, join, relative, sep} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {createHash} from 'node:crypto'
@@ -10,9 +10,38 @@ const manifest=JSON.parse(read('plugin/orca-plugin.json'))
 assert.equal(manifest.id,'codex-desktop-bridge')
 assert.deepEqual(manifest.capabilities,[{kind:'settings:own'}])
 assert.equal(manifest.contributes.settings.find(s=>s.key==='allowSend')?.default,false)
-assert(read('launcher/scripts/native-codex/verify.ps1').equals(read('plugin/runtime/verify.ps1')))
+for (const name of ['Open-Codex.cmd','scripts/native-codex/verify.ps1','scripts/native-codex/open.ps1','scripts/native-codex/desktop.ps1','scripts/native-codex/activate.py']){
+  assert(read('launcher/'+name).equals(read('plugin/'+name)),name)
+}
 const key=manifest.id+'-'+manifest.version+'.zip'
-assert.equal(createHash('sha256').update(read('release/'+key)).digest('hex')+'  '+key,read('release/SHA256SUMS').toString().trim())
+const gate=read('native/src/main/ai-vault/codex-plugin.ts').toString()
+assert(gate.includes("entry.manifest.version === '"+manifest.version+"'"),'Native version differs')
+// Offline equivalent of Orca 1.4.295 hashPluginTree, checked against plugin inspect on the ZIP.
+const payload=createHash('sha256').update('orca-plugin-tree-v1\0')
+function digestDir(dir){
+  for (const name of readdirSync(dir).sort()){
+    if (name==='.orca' || name==='.git')continue
+    const p=join(dir,name)
+    const stat=lstatSync(p)
+    assert(!stat.isSymbolicLink())
+    if(stat.isDirectory()){digestDir(p);continue}
+    const rel=relative(join(root,'plugin'),p).split(sep).join('/')
+    for (const bytes of [Buffer.from(rel),readFileSync(p)]){
+      const frame=Buffer.alloc(8)
+      frame.writeBigUInt64BE(BigInt(bytes.length))
+      payload.update(frame).update(bytes)
+    }
+  }
+}
+digestDir(join(root,'plugin'))
+assert(gate.includes(payload.digest('hex')), 'Plugin files no longer match the reviewed release')
+const archives = read('release/SHA256SUMS').toString().trim().split(/\r?\n/)
+assert(archives.some(line=>line.endsWith('  '+key)))
+for(const line of archives){
+  const [digest,file]=line.split('  ')
+  assert(/^codex-desktop-bridge-[\d.]+\.zip$/.test(file))
+  assert.equal(createHash('sha256').update(read('release/'+file)).digest('hex'),digest,file)
+}
 const names=execFileSync('git',['ls-files','-z'],{cwd:root,encoding:'utf8'}).split('\0').filter(Boolean)
 for(const name of names){
   assert(!/^(?:workspace\/|\.agent|\.runtime|tmp\/|node_modules\/)|(^|\/)(?:\.env[^/]*|\.orca|auth\.json|credentials?|\.ssh|.*\.(?:log|db|sqlite|pem|pfx|key|exe|node))($|\/)/i.test(name),name)

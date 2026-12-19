@@ -1,5 +1,6 @@
 """Activate the registered Windows app with its normal package identity."""
 import ctypes
+import re
 import sys
 import uuid
 from ctypes import wintypes
@@ -9,9 +10,9 @@ def guid(value):
     return ctypes.create_string_buffer(uuid.UUID(value).bytes_le)
 
 
-def activate(port):
-    if not 1024 <= port <= 65535:
-        raise ValueError("Invalid local port")
+def activate(port, app_id):
+    if port != 19643 or not re.fullmatch(r"OpenAI\.Codex_2p2nqsd0c76g0![A-Za-z][A-Za-z0-9.-]*", app_id):
+        raise ValueError("Unexpected desktop identity or debug port")
     ole = ctypes.OleDLL("ole32")
     ole.CoInitialize(None)
     manager = ctypes.c_void_p()
@@ -27,7 +28,7 @@ def activate(port):
     )(table[3])
     pid = wintypes.DWORD()
     result = start(
-        manager, "OpenAI.Codex_2p2nqsd0c76g0!App",
+        manager, app_id,
         f"--remote-debugging-address=127.0.0.1 --remote-debugging-port={port}",
         0, ctypes.byref(pid)
     )
@@ -36,4 +37,4 @@ def activate(port):
 
 
 if __name__ == "__main__":
-    activate(int(sys.argv[1]))
+    activate(int(sys.argv[1]), sys.argv[2])

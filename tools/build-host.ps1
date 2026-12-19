@@ -48,7 +48,8 @@ try {
     if ($OrcaResources) {
         Invoke-OrcaBuildStep 'node' @('config/scripts/orcad-distribution/template/build-local-orcad-template.mjs', (Resolve-Path -LiteralPath $OrcaResources).Path)
     }
-    Invoke-OrcaBuildStep 'node' @((Join-Path $tools 'bundle.mjs'))
+    # Use the audited payload. Rebuilding the worker with a different toolchain changes its identity.
+    Invoke-OrcaBuildStep 'node' @((Join-Path $tools 'verify.mjs'))
     Invoke-OrcaBuildStep 'node' @('out/cli/index.js', 'plugin', 'validate', (Join-Path $root 'plugin'), '--json')
 } finally {
     Pop-Location

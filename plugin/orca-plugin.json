@@ -3,17 +3,53 @@
   "execution": "trusted-worker",
   "id": "codex-desktop-bridge",
   "name": "Codex Desktop",
-  "description": "连接已打开的本机 Codex Desktop，查看项目、聊天与侧聊。可在插件设置中允许手动发送。",
-  "version": "0.1.0",
+  "description": "连接手动开启调试模式的本机 Codex Desktop。可检查连接、浏览置顶和最近会话、查看侧聊与用量。面板默认只读。",
+  "version": "0.2.0",
   "engines": { "orca": ">=1.4.295" },
   "pluginApi": 1,
   "main": "worker/main.mjs",
   "contributes": {
     "panels": [
-      { "id": "conversations", "title": "Codex Desktop", "icon": "bot", "entry": "src/panel.tsx", "ui": "components" }
+      {
+        "id": "conversations",
+        "title": "Codex Desktop",
+        "icon": "bot",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
     ],
     "settings": [
-      { "key": "allowSend", "title": "允许在独立面板发送消息", "description": "仅限手动发送。新聊天会出现在官方 Desktop，可能消耗额度。此开关只控制本面板。", "type": "boolean", "default": false }
+      {
+        "key": "codexHome",
+        "title": "Codex 数据目录（可选）",
+        "description": "默认使用当前用户的 .codex。仅在自定义 CODEX_HOME 时填写本机绝对路径，留空可恢复默认。不要填写程序安装目录。增强宿主以启动时的 CODEX_HOME 为准。",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "allowSend",
+        "title": "允许在独立面板发送消息",
+        "description": "仅限手动发送。新聊天会出现在官方 Desktop，可能消耗额度。此开关只控制本面板。",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "recentRange",
+        "title": "最近会话范围",
+        "type": "string",
+        "default": "10",
+        "enum": ["5", "10", "20", "50", "24h", "3d", "7d", "30d"],
+        "enumLabels": [
+          "最近 5 条",
+          "最近 10 条",
+          "最近 20 条",
+          "最近 50 条",
+          "最近 24 小时",
+          "最近 3 天",
+          "最近 7 天",
+          "最近 30 天"
+        ]
+      }
     ]
   },
   "capabilities": [{ "kind": "settings:own" }]

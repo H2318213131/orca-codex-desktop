@@ -28,7 +28,7 @@ for(const source of Object.keys(output.inputs)){
     dir=dirname(dir)
   }
   const pkg=JSON.parse(readFileSync(join(dir,'package.json')))
-  assert(['ws','zod'].includes(pkg.name),pkg.name)
+  assert(['ws','zod','smol-toml'].includes(pkg.name),pkg.name)
   const name=existsSync(join(dir,'LICENSE'))?'LICENSE':'LICENSE.md'
   licenses.set(pkg.name+' '+pkg.version,readFileSync(join(dir,name),'utf8'))
 }
@@ -36,6 +36,9 @@ const bytes=result.outputFiles[0].contents
 assert(bytes.length<1024*1024)
 mkdirSync(out,{recursive:true})
 writeFileSync(join(out,'provider.cjs'),bytes)
-copyFileSync(join(root,'launcher/scripts/native-codex/verify.ps1'),join(out,'verify.ps1'))
+mkdirSync(join(root,'plugin/scripts/native-codex'),{recursive:true})
+for (const name of ['Open-Codex.cmd','scripts/native-codex/verify.ps1','scripts/native-codex/open.ps1','scripts/native-codex/desktop.ps1','scripts/native-codex/activate.py']){
+  copyFileSync(join(root,'launcher',name),join(root,'plugin',name))
+}
 writeFileSync(join(out,'NOTICE.txt'),[readFileSync(join(root,'LICENSE'),'utf8'),...[...licenses].sort().map(([k,v])=>k+'\n'+v)].join('\n\n'))
 console.log('Bundled',bytes.length,'bytes.',[...licenses.keys()])

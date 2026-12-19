@@ -6,6 +6,7 @@
 
 ```powershell
 node --test tests/worker.test.mjs
+pwsh -File tests/paths.ps1
 orca plugin validate .\plugin --json
 orca plugin inspect .\plugin --json
 orca plugin types .\plugin --json
@@ -14,7 +15,9 @@ orca plugin test .\plugin --json
 node tools/verify.mjs
 ```
 
-清单应只有一个组件面板、可信 Worker 和 `settings:own`。插件内的测试通过 `orca/testing` 验证按需读取、未确认发送保留草稿、无项目聊天和只读模式。独立 Node 测试验证 Worker 的拒绝条件。使用 Orca 识别的本地开发目录时，面板发送默认关闭。
+清单应只有一个组件面板、可信 Worker 和 `settings:own`。插件内测试还覆盖诊断不读会话、最近和置顶、等待状态和剩余上下文。独立 Node 测试验证 Worker 的拒绝条件和数据目录切换撤销旧目标。Windows 脚本以模拟清单验证非系统盘、中文路径、后台辅助程序、越界路径及身份不明时拒绝。
+
+正式安装请使用全新解压的发布目录。运行 `plugin inspect`，将 contentHash 与增强宿主的 releaseContentHash 核对。不要对正式安装源运行 `plugin types`，它会增加隐藏的类型文件并改变安装内容。更新插件时需要用 Orca 的检查结果更新宿主中锁定的版本与内容标识，重新校验并构建。
 
 ## 增强模式
 

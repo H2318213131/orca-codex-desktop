@@ -1,8 +1,8 @@
 param([Parameter(Mandatory)][ValidateRange(1024,65535)][int]$Port, [int]$ClientPort)
 $ErrorActionPreference = 'Stop'
-$package = Get-AppxPackage -Name OpenAI.Codex
-if ($package.PackageFamilyName -ne 'OpenAI.Codex_2p2nqsd0c76g0') { throw 'Official desktop package missing.' }
-$path = Join-Path $package.InstallLocation 'app\ChatGPT.exe'
+. (Join-Path $PSScriptRoot 'desktop.ps1')
+$package = Get-OfficialCodexDesktop
+$path = $package.Executable
 $rows = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
 if ($rows.Count -ne 1 -or $rows[0].LocalAddress -ne '127.0.0.1') { throw 'Expected one local desktop listener.' }
 $app = Get-CimInstance Win32_Process -Filter "ProcessId=$($rows[0].OwningProcess)"

@@ -11,14 +11,10 @@ out = root / 'release'
 out.mkdir(exist_ok=True)
 target = out / f"{manifest['id']}-{manifest['version']}.zip"
 paths = ['orca-plugin.json', 'tsconfig.json', 'worker/main.mjs', 'runtime/provider.cjs',
-         'runtime/NOTICE.txt', 'runtime/verify.ps1', 'src/panel.tsx', 'src/panel.test.tsx',
-         'src/protocol.ts']
+         'runtime/NOTICE.txt', 'src/panel.tsx', 'src/panel.test.tsx', 'src/protocol.ts',
+         'Open-Codex.cmd', 'scripts/native-codex/open.ps1', 'scripts/native-codex/activate.py',
+         'scripts/native-codex/desktop.ps1', 'scripts/native-codex/verify.ps1', 'README.md']
 files = {manifest['id'] + '/' + name: source / name for name in paths}
-for name in ['Open-Codex.cmd', 'scripts/native-codex/activate.py', 'scripts/native-codex/open.ps1',
-             'scripts/native-codex/verify.ps1']:
-    files['launcher/' + name] = root / 'launcher' / name
-files['README.md'] = root / 'README.md'
-files['LICENSE'] = root / 'LICENSE'
 with ZipFile(target, 'w') as archive:
     for name, path in sorted(files.items()):
         if not path.is_file() or path.is_symlink() or root not in path.resolve().parents:
@@ -32,5 +28,7 @@ with ZipFile(target, 'r') as archive:
         if archive.read(name) != path.read_bytes():
             raise ValueError(name)
 digest = sha256(target.read_bytes()).hexdigest()
-(out / 'SHA256SUMS').write_text(f'{digest}  {target.name}\n', encoding='ascii', newline='\n')
+checks = [f'{sha256(p.read_bytes()).hexdigest()}  {p.name}\n'
+          for p in sorted(out.glob('codex-desktop-bridge-*.zip'))]
+(out / 'SHA256SUMS').write_text(''.join(checks), encoding='ascii', newline='\n')
 print(target.name, digest)

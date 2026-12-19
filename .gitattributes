@@ -3,3 +3,5 @@ host/*.patch -text
 adapter/** -text
 launcher/** -text
 plugin/runtime/** -text
+plugin/scripts/** -text
+plugin/Open-Codex.cmd -text
