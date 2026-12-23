@@ -8,9 +8,15 @@ const root=dirname(dirname(fileURLToPath(import.meta.url)))
 const read=name=>readFileSync(join(root,name))
 const manifest=JSON.parse(read('plugin/orca-plugin.json'))
 assert.equal(manifest.id,'codex-desktop-bridge')
+assert.equal(manifest.execution,'trusted-worker')
+assert.equal(manifest.main,'worker/main.mjs')
+assert.deepEqual(manifest.contributes.panels.map(({id,ui,entry})=>({id,ui,entry})),[
+  {id:'conversations',ui:'components',entry:'src/panel.tsx'}
+])
 assert.deepEqual(manifest.capabilities,[{kind:'settings:own'}])
 assert.equal(manifest.contributes.settings.find(s=>s.key==='allowSend')?.default,false)
-for (const name of ['Open-Codex.cmd','scripts/native-codex/verify.ps1','scripts/native-codex/open.ps1','scripts/native-codex/desktop.ps1','scripts/native-codex/activate.py']){
+assert.equal(manifest.contributes.settings.find(s=>s.key==='allowSkydive')?.default,false)
+for (const name of ['Open-Codex.cmd','scripts/native-codex/verify.ps1','scripts/native-codex/open.ps1','scripts/native-codex/desktop.ps1','scripts/native-codex/activate.py','scripts/native-codex/Connect-Skydive.ps1','scripts/native-codex/SkydiveSession.cs','scripts/native-codex/SkydiveWindow.cs']){
   assert(read('launcher/'+name).equals(read('plugin/'+name)),name)
 }
 const key=manifest.id+'-'+manifest.version+'.zip'
@@ -43,6 +49,15 @@ for(const line of archives){
   assert.equal(createHash('sha256').update(read('release/'+file)).digest('hex'),digest,file)
 }
 const names=execFileSync('git',['ls-files','-z'],{cwd:root,encoding:'utf8'}).split('\0').filter(Boolean)
+for (const doc of ['README.md','docs/architecture.md','docs/enhanced.md','docs/verification.md']) {
+  const text=read(doc).toString()
+  for (const [,link] of text.matchAll(/(?:\]\(|(?:srcset|src|href)=")([^"\s)]+)/g)) {
+    if (/^(?:https?:|#)/.test(link)) continue
+    const target=relative(root,join(root,dirname(doc),decodeURIComponent(link.split(/[?#]/)[0]))).split(sep).join('/')
+    assert(names.some(n=>n===target||n.startsWith(target+'/')),doc+' links to missing '+link)
+  }
+}
+assert(read('README.md').toString().includes('release/'+key),'The front page must link to the current package')
 for(const name of names){
   assert(!/^(?:workspace\/|\.agent|\.runtime|tmp\/|node_modules\/)|(^|\/)(?:\.env[^/]*|\.orca|auth\.json|credentials?|\.ssh|.*\.(?:log|db|sqlite|pem|pfx|key|exe|node))($|\/)/i.test(name),name)
   assert(realpathSync(join(root,name)).startsWith(realpathSync(root)+sep))

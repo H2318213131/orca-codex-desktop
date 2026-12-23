@@ -18,10 +18,11 @@ export const desktopFork = `
     if(c?.historyMode!=='paginated'||c.cwd!==cwd||c.sideConversation)return unavailable
     const common={scope,sourceConversationId:threadId,cwd,hostId:'local',collaborationMode:c.latestCollaborationMode??null}
     if(method==='sideChat'){
-      if(!runtime.m.AqOV)await runtime.e(compactNames?146124:117392).catch(()=>{})
-      if(!runtime.m.AqOV)return unavailable
-      const open=runtime('AqOV').O, settings=runtime('OMIV'), data=runtime('Biv6')
-      if(typeof open!=='function'||runtime('P7x7').C({hostId:'local',cwd})||scope.get(runtime('sS3i').F,threadId)||
+      const chunks=compactNames&&hasChunk(324810)?[992177,324810]:[compactNames?146124:117392]
+      const open=(await desktopModule('AqOV',chunks))?.O
+      if(typeof open!=='function')return unavailable
+      const settings=runtime('OMIV'), data=runtime('Biv6')
+      if(runtime('P7x7').C({hostId:'local',cwd})||scope.get(runtime('sS3i').F,threadId)||
         scope.get(data[names.archived],threadId)||scope.get(runtime('PCxL')[names.archiving],threadId)||
         scope.get(runtime('qixt')[names.mode])&&!scope.get(settings[names.flag],'2402779155'))return unavailable
       const parentNavigationPath=localThreadPath(threadId)

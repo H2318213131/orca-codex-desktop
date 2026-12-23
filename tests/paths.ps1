@@ -22,6 +22,17 @@ function Assert-DesktopRejected([scriptblock]$Check) {
     throw 'Unexpected identity accepted'
 }
 Assert-DesktopRejected { Resolve-CodexDesktopEntry $pkg @($entry,$entry) }
+$side = [pscustomobject]@{Id='Skydive';VisualElements=@{DisplayName='Skydive'};EntryPoint=$entry.EntryPoint;Executable=$entry.Executable}
+Assert-DesktopRejected { Resolve-CodexDesktopEntry $pkg @($side) }
+Assert-DesktopRejected { Resolve-CodexDesktopEntry $pkg @($entry,$side) }
+$protocol = @{Category='windows.protocol';Protocol=@{Name='codex'}}
+$entry | Add-Member -NotePropertyName Extensions -NotePropertyValue @{Extension=@(@{Category='windows.appExecutionAlias'},$protocol)}
+$primary = Resolve-CodexDesktopEntry $pkg @($helper,$side,$entry)
+if ($primary.AppId -cne $result.AppId -or $primary.Executable -cne $result.Executable) { throw 'Skydive shadowed Desktop' }
+Assert-DesktopRejected { Resolve-CodexDesktopEntry $pkg @($entry,$entry,$side) }
+$protocol.Protocol.Name='codex-other'
+Assert-DesktopRejected { Resolve-CodexDesktopEntry $pkg @($entry,$side) }
+$protocol.Protocol.Name='codex'
 $entry.Executable = '..\outside.exe'
 Assert-DesktopRejected { Resolve-CodexDesktopEntry $pkg @($entry) }
 $entry.Executable = 'X:\outside.exe'
@@ -29,4 +40,4 @@ Assert-DesktopRejected { Resolve-CodexDesktopEntry $pkg @($entry) }
 $entry.Executable = 'client.exe'
 $pkg.PackageFamilyName = 'other'
 Assert-DesktopRejected { Resolve-CodexDesktopEntry $pkg @($entry) }
-Write-Output 'PASS package path, unicode, helper filtering, ambiguous/untrusted identity, traversal and absolute override'
+Write-Output 'PASS package path, unicode, Skydive and protocol ownership, ambiguous/untrusted identity, traversal and absolute override'

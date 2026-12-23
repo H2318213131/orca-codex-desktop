@@ -18,6 +18,21 @@ export const desktopAction = lazyZodSchema(() => {
     selection: modelSelection.nullable()
   }
   return z.discriminatedUnion('kind', [
+    z.strictObject({
+      kind: z.literal('skydive'),
+      command: z.discriminatedUnion('op', [
+        z.strictObject({ op: z.literal('status') }),
+        z.strictObject({
+          op: z.enum(['open', 'stop', 'continue', 'mute', 'disable']),
+          request: id
+        }),
+        z.strictObject({
+          op: z.literal('send'),
+          request: id,
+          text: z.string().trim().min(1).max(4000)
+        })
+      ])
+    }),
     ...detailActions(),
     z.strictObject({
       kind: z.literal('autoPresence'),

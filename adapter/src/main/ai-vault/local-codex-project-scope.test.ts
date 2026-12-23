@@ -21,7 +21,13 @@ it('requires a unique local main window even with detached pages open', () => {
     url: 'app://-/detached-window.html',
     webSocketDebuggerUrl: 'ws://127.0.0.1:12345/devtools/page/panel'
   }
-  expect(desktopPageEndpoint([panel, main], port)).toBe(main.webSocketDebuggerUrl)
+  const overlay = {
+    ...panel,
+    url: 'app://-/index.html?initialRoute=%2Favatar-overlay'
+  }
+  expect(desktopPageEndpoint([overlay, panel, main], port)).toBe(main.webSocketDebuggerUrl)
+  expect(() => desktopPageEndpoint([overlay], port)).toThrow()
+  expect(() => desktopPageEndpoint([main, { ...panel, url: 'app://-/index.html' }], port)).toThrow()
   expect(() => desktopPageEndpoint([panel], port)).toThrow()
   expect(() => desktopPageEndpoint([main, main], port)).toThrow()
   expect(() => desktopPageEndpoint([main], port + 1)).toThrow()

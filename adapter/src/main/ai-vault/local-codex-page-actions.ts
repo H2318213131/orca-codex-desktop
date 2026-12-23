@@ -29,14 +29,15 @@ export const desktopActions = `
   }
   const createChat=async target=>{
     const {scope,runtime}=bridge
-    if(!runtime.m.eYlV){
-      for(const chunk of compactNames?[17382]:[355475,325804]){
-        if(runtime.m.eYlV)break
-        await runtime.e(chunk).catch(()=>{})
-      }
+    // Desktop 26.1215 moved the shared creator. Resolve it before any write.
+    const modern=compactNames&&!runtime.m.eYlV&&(runtime.m.A8df||hasChunk(632354))
+    const creator=modern?await desktopModule('A8df',[992177,632354]):
+      await desktopModule('eYlV',compactNames?[17382]:[355475,325804])
+    const create=creator?.[names.create]
+    if(typeof create!=='function'||modern&&
+      !['additionalUserInput','turnTrigger','projectlessOutputDirectory'].every(key=>String(create).includes(key))){
+      return {status:'unavailable'}
     }
-    const create=runtime.m.eYlV&&runtime('eYlV')?.[names.create]
-    if(typeof create!=='function')return {status:'unavailable'}
     const result=await create({
       scope,target,
       prompt:params.text,additionalUserInput:params.images.map(url=>({type:'image',url})),
@@ -59,11 +60,12 @@ export const desktopActions = `
     const projects=()=>{
       const current=state('local-projects')
       if(current)return current.status==='success'?current.data?.value:undefined
-      if(settings?.Mo&&atoms?.Gv&&scope.get(settings.Mo,'local-projects')?.status==='success')return scope.get(atoms.Gv)
+      const ready=settings?.[names.projectState],roots=atoms?.[names.projects]
+      if(ready&&roots&&scope.get(ready,'local-projects')?.status==='success')return scope.get(roots)
     }
     const saved=projects()
     if(!saved||typeof saved!=='object'||Array.isArray(saved))return {status:'unavailable'}
-    const order=state('project-order')?.data?.value??settings?.F6?.(scope.get,'project-order')??[]
+    const order=state('project-order')?.data?.value??settings?.[names.readState]?.(scope.get,'project-order')??[]
     const rows=await Promise.all(Object.entries(saved).map(async([id,p])=>{
       const name=p.name??'',rootPaths=p.rootPaths??[]
       const bytes=new TextEncoder().encode(JSON.stringify([id,name,rootPaths]))
@@ -108,7 +110,7 @@ export const desktopActions = `
     if(current.name&&current.name!==previous)return {status:'stale'}
     const c=await client.getConversation(threadId)
     if(c?.title&&c.title!==previous)return {status:'stale'}
-    const ok=await client.setThreadTitle(threadId,title,{requireAcknowledgement:true,...(c?{expectedTitle:c.title}:{})})
+    const ok=await client.setThreadTitle(threadId,title,{source:'manual',requireAcknowledgement:true,...(c?{expectedTitle:c.title}:{})})
     const after=await read()
     return {status:after.name===title?'ok':ok===false?'stale':'unknown'}
   }

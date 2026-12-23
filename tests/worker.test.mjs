@@ -85,3 +85,37 @@ test("diagnosis is read-only and changing the data home revokes old selections",
   assert.deepEqual(homes, ["F:/数据 One", "G:/new"]);
   assert.deepEqual(actions, ["check", "3d"]);
 });
+
+test("changing the folder or disabling then restoring permission invalidates a pending send", async () => {
+  const listeners = new Set();
+  const observed = [];
+  let handle, action;
+  const settings = {
+    get: async (key) => key === "allowSend" ? true : "",
+    onDidChange: (fn) => {
+      listeners.add(fn);
+      return () => listeners.delete(fn);
+    },
+  };
+  const dispose = register(
+    { settings, panels: { handle: (_, fn) => { handle = fn; } } },
+    async () => ({
+      catalog: async () => ({ projects: [], threads: [{ id: "thread" }] }),
+      send: async (id, text, allowed) => {
+        observed.push(await allowed());
+        for (const fn of listeners) fn({key: action});
+        observed.push(await allowed());
+        return { status: "unknown" };
+      },
+    }),
+  );
+  for (action of ["allowSend", "codexHome"]) {
+    await handle({ kind: "list" });
+    assert.deepEqual(await handle({ kind: "send", text: "draft", id: "thread" }), {
+      error: "unconfirmed",
+    });
+  }
+  dispose();
+  assert.deepEqual(observed, [true, false, true, false]);
+  assert.equal(listeners.size, 0);
+});

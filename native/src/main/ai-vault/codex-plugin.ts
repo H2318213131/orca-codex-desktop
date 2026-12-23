@@ -5,6 +5,15 @@ import { normalizeRuntimePathForComparison } from '../../shared/file-access/cros
 type Manager = Pick<PluginService, 'findApprovedPlugin' | 'onChanged'>
 export const codexPluginKey = 'local.codex-desktop-bridge'
 let allowed = () => false
+let skyPermission = () => false
+export const skydiveAllowed = () => allowed() && skyPermission()
+let disconnect: (() => void) | undefined
+export function onSkydiveRevocation(close: () => void) {
+  disconnect = close
+}
+export function skydiveSettingChanged() {
+  disconnect?.()
+}
 let epoch = 0
 const listeners = new Set<(enabled: boolean) => void>()
 
@@ -28,16 +37,20 @@ export function pluginTicket() {
 }
 
 // Orca copies "From a folder" installs into a content-addressed directory.
-export const releaseContentHash = '24a8341d7e76d1c13bd916c500b17a0a4f89d3a6069e3731b3940302dac03c60'
+export const releaseContentHash = '60609baa9220a00e25bfac63e8eba3de40ea0b069c8faf86ec32c9640e53315a'
 
-export function bindCodexPlugin(service: Manager | undefined, appPath: string) {
+export function bindCodexPlugin(
+  service: Manager | undefined,
+  appPath: string,
+  permitsSkydive = () => false
+) {
   const expected = normalizeRuntimePathForComparison(resolve(appPath, '../../plugin'))
   const check = () => {
     const entry = service?.findApprovedPlugin(codexPluginKey, true)
     return (
       !!entry &&
       entry.manifest.manifestVersion === 2 &&
-      entry.manifest.version === '0.2.0' &&
+      entry.manifest.version === '0.3.0' &&
       entry.manifest.execution === 'trusted-worker' &&
       entry.manifest.main === 'worker/main.mjs' &&
       (entry.isDev
@@ -51,17 +64,23 @@ export function bindCodexPlugin(service: Manager | undefined, appPath: string) {
     if (active !== value) {
       epoch++
       active = value
+      if (!active) {
+        disconnect?.()
+      }
       for (const listener of listeners) {
         listener(value)
       }
     }
   }
   allowed = check
+  skyPermission = permitsSkydive
   const unsubscribe = service?.onChanged(refresh)
   refresh()
   return () => {
     unsubscribe?.()
     allowed = () => false
+    skyPermission = () => false
+    disconnect?.()
     epoch++
     for (const listener of listeners) {
       listener(false)

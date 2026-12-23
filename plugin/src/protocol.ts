@@ -35,13 +35,24 @@ export type Catalog = {
   enabled: boolean;
   recentLabel?: string;
 };
+export type SkydiveCommand =
+  | { op: "status" }
+  | { op: "connect" | "open" | "mute" | "stop" | "continue" | "disable"; request: string }
+  | { op: "send"; text: string; request: string };
 export type Action =
+  | { kind: "skydive"; command: SkydiveCommand }
   | { kind: "diagnose" }
   | { kind: "list" }
   | { kind: "read"; id: string }
   | { kind: "create"; project: string | null; text: string }
   | { kind: "send"; id: string; text: string };
-export type Result = Catalog | Page | { id: string } | { error: string } | { diagnostic: string };
+export type Result =
+  | Catalog
+  | Page
+  | { id: string }
+  | { error: string }
+  | { diagnostic: string }
+  | { skydive: string };
 declare module "orca" {
   interface PluginRequests {
     desktop: { input: Action; output: Result };

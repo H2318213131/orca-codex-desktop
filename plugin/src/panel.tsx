@@ -25,6 +25,7 @@ import {
   type PanelContext,
 } from "orca";
 import type { Action, Catalog, Chat, Page } from "./protocol";
+import { setupSkydive, Skydive, SkydiveEntry, skydiveOpen } from "./Skydive";
 
 const catalog = atom<Catalog | null>(null);
 const selection = atom<Chat | null>(null);
@@ -39,10 +40,12 @@ const drafts = atom<Record<string, string>>({});
 const uncertain = atom(false);
 const view = atom("all");
 const diagnostic = atom("");
+export { catalog, selection, transcript };
 let generation = 0;
 let lifetime: AbortSignal | undefined;
 export function setup(context: PanelContext) {
   lifetime = context.signal;
+  setupSkydive(context);
   context.subscriptions.push(
     settings.onDidChange(async ({ key }) => {
       if (key === "codexHome") {
@@ -92,6 +95,8 @@ const labels: Record<string, string> = {
   stale: "目录有变化，请刷新后再选择会话。",
   readOnly: "在 Orca 插件设置里开启「允许在独立面板发送消息」后再刷新。",
   busy: "会话或连接正忙，请刷新查看状态。",
+  cancelled: "已取消。请检查插件设置并刷新会话。",
+  unavailable: "当前无法发送。请检查电脑端连接、会话状态和版本兼容性，草稿已保留。",
   unconfirmed: "无法确认是否已发送。请先在官方 Desktop 核实，避免重复提交。",
 };
 function key() {
@@ -167,6 +172,7 @@ function open(chat: Chat) {
 }
 
 export default function Panel() {
+  if (read(skydiveOpen)) return <Skydive />;
   const data = read(catalog),
     chat = read(selection),
     draft = read(draftProject);
@@ -205,6 +211,7 @@ export default function Panel() {
             {writingAllowed ? "可发送" : "只读"}
           </Badge>
         ) : null}
+        <SkydiveEntry />
       </Row>
       {busy ? <Spinner label="正在连接本机…" /> : null}
       {info ? <Text tone={info.startsWith("已送达") ? "success" : "warning"}>{info}</Text> : null}

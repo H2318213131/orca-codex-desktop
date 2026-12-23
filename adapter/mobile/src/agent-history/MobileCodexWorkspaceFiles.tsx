@@ -3,7 +3,9 @@ import { WorkspaceExecutionHostContext } from '../navigation/workspace-execution
 import type { MobileWorktreeFileMedia } from '../files/media/mobile-file-media'
 import { useState, useMemo } from 'react'
 import { ActivityIndicator, ScrollView, View } from 'react-native'
-import { Search, Link } from 'lucide-react-native'
+import { Search, Link, File } from 'lucide-react-native'
+import type { ActionSheetAction } from '../components/sheets/ActionSheetModal'
+import { getRuntimePathBasename } from '../../../src/shared/file-access/cross-platform-path'
 import { useDetailRead } from '../../../src/shared/ai-vault/use-local-codex-detail-read'
 import type {
   Manage,
@@ -31,7 +33,7 @@ import { MobileSvgPreview } from '../files/preview/documents/MobileSvgPreview'
 import { useLocalCodexDocument } from '../../../src/shared/ai-vault/use-local-codex-document'
 import { utf8ByteLength } from '../../../src/shared/editor/markdown/mobile-markdown-document'
 import { useMobileTranslation } from '../i18n/use-mobile-translation'
-import { MobileLoadErrorState } from '../components/feedback/MobileStateView'
+import { MobileStateView } from '../components/feedback/MobileStateView'
 import { TextField } from '../components/composer-input/TextField'
 import { ListRow } from '../components/list/ListGroup'
 import { layout, spacing } from '../theme/mobile-theme'
@@ -174,12 +176,14 @@ function Explorer({ id, manage, zh, pick, hostId, notify }: ExplorerProps) {
   )
 }
 export function CodexFileMenu({
+  download,
   path,
   text,
   zh,
   insert,
   notify
 }: {
+  download?: ActionSheetAction
   path?: string
   text?: string
   zh: boolean
@@ -190,6 +194,7 @@ export function CodexFileMenu({
   return (
     <MobileFilePreviewMenuButton
       actions={[
+        ...(download ? [download] : []),
         ...actions,
         {
           id: 'reference',
@@ -209,6 +214,7 @@ export function CodexFileMenu({
 export function MobileCodexWorkspaceFiles(
   props: ExplorerProps & {
     pane: FilePane
+    download?: ActionSheetAction
     pick: (path: string, line?: number) => void
     presentationFile?: MobileWorktreeFileMedia | null
     preview?: DesktopResult
@@ -244,10 +250,24 @@ export function MobileCodexWorkspaceFiles(
   }
   if (props.preview.status !== 'ok' || props.preview.text === undefined || !props.preview.path) {
     const { path, line } = props.pane
+    const { download, zh } = props
+    const retry = { label: t('common.retry', 'Retry'), onPress: () => props.pick(path, line) }
     return (
-      <MobileLoadErrorState
-        error={props.zh ? '此文件暂时无法预览' : 'File preview unavailable'}
-        onRetry={() => props.pick(path, line)}
+      <MobileStateView
+        icon={File}
+        title={
+          download?.loading
+            ? zh
+              ? '正在下载…'
+              : 'Downloading…'
+            : zh
+              ? '此文件暂时无法预览'
+              : 'File preview unavailable'
+        }
+        message={download?.hint ?? getRuntimePathBasename(path)}
+        loading={download?.loading}
+        action={download?.loading ? null : download && !download.disabled ? download : retry}
+        secondaryAction={download && !download.disabled ? retry : null}
       />
     )
   }

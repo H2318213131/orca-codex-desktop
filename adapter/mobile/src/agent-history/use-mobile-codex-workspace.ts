@@ -1,3 +1,7 @@
+import { Download } from 'lucide-react-native'
+import { useMobileTranslation } from '../i18n/use-mobile-translation'
+import type { ActionSheetAction } from '../components/sheets/ActionSheetModal'
+import { useMobileFileExplorerShare } from '../files/explorer/use-mobile-file-explorer-share'
 import { useMobileSessionTabSwipe } from '../session/tabs/use-mobile-session-tab-swipe'
 import { toWindowsHostDrivePath } from '../../../src/shared/file-links/file-uri-path'
 import { codexActivePane } from '../../../src/shared/ai-vault/local-codex-active'
@@ -89,6 +93,11 @@ export function useMobileCodexWorkspace({
         }
       : undefined
   )
+  const filePath =
+    file?.kind === 'preview'
+      ? (presentationFile?.relativePath ?? preview?.path ?? file.path)
+      : undefined
+  const download = useCodexFileDownload(scope, id, filePath, zh, notify)
   const insert = (text: string) =>
     editMobileNativeChatDraft(scope, (old) => old + (old ? ' ' : '') + text)
   const openThread = async (target: string, side = false, label?: string) => {
@@ -162,6 +171,7 @@ export function useMobileCodexWorkspace({
     press,
     active,
     presentationFile,
+    fileActions: { path: filePath, download, text: preview?.imageMime ? undefined : preview?.text },
     preview,
     tools,
     fork,
@@ -177,6 +187,49 @@ export function useMobileCodexWorkspace({
     insertFile: (path: string) => {
       insert('@' + (path.includes(' ') ? JSON.stringify(path) : path) + ' ')
       leaveFile()
+    }
+  }
+}
+
+function useCodexFileDownload(
+  scope: string,
+  id: string,
+  path: string | undefined,
+  zh: boolean,
+  notify: (message: string) => void
+): ActionSheetAction | undefined {
+  const t = useMobileTranslation()
+  const sharing = useMobileFileExplorerShare(
+    JSON.stringify([scope, id, path]),
+    codexActivePane(id),
+    notify
+  )
+  if (
+    !path ||
+    isRuntimePathAbsolute(path) ||
+    path.split('/').some((part) => !part || part.startsWith('.') || part.includes(':'))
+  ) {
+    return undefined
+  }
+  const available = !!sharing && (sharing.supports?.(path) ?? true)
+  const loading = sharing?.sharing === path
+  return {
+    id: 'share',
+    icon: Download,
+    label: zh ? '下载' : 'Download',
+    loading,
+    disabled: !available || loading,
+    hint: available
+      ? undefined
+      : t(
+          'files.fileExplorerRowActions.shareNeedsApp',
+          'This version of Orca Mobile cannot share this file'
+        ),
+    closeBeforePress: true,
+    onPress: () => {
+      if (available && !loading) {
+        sharing.share({ name: getRuntimePathBasename(path), relativePath: path }, () => {})
+      }
     }
   }
 }

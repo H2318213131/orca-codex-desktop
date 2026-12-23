@@ -6,6 +6,7 @@ import { connect as connectSocket } from "node:net";
 import {
   acquireDesktopPeer,
   openPeer,
+  type DesktopPeer,
 } from "../workspace/orca/src/main/ai-vault/local-codex-connection";
 import { appendDesktopSides } from "../workspace/orca/src/main/ai-vault/local-codex-pinned-sides";
 import { nativeActivity } from "../workspace/orca/src/main/ai-vault/local-codex-native-page";
@@ -29,6 +30,25 @@ import { manageProject } from "../workspace/orca/src/main/ai-vault/local-codex-p
 import { createDesktopSender } from "../workspace/orca/src/main/ai-vault/local-codex-send";
 import { forkDesktopChat } from "../workspace/orca/src/main/ai-vault/local-codex-side-chat";
 import { unhandledCodexCommand } from "../workspace/orca/src/shared/ai-vault/local-codex-commands";
+import {
+  createSkydiveChannel,
+  launchHelper,
+  openFromWorker,
+} from "../workspace/orca/src/main/ai-vault/skydive-channel";
+
+export function skydive(script: string, verifier: string) {
+  return createSkydiveChannel({
+    start: (session, valid) => launchHelper(script, "Worker", session, valid),
+    open: async (valid) => {
+      const peer = await openPeer(verifier, port);
+      try {
+        if (valid()) await openFromWorker(valid);
+      } finally {
+        peer.close();
+      }
+    },
+  });
+}
 
 const title = (s: unknown) => (typeof s === "string" ? s.trim().slice(0, 112) : "");
 const check = (ok: unknown) => {
@@ -93,6 +113,19 @@ export function desktop(verifier: string, configuredHome = "") {
   const home = resolve(path);
   const connect = () => acquireDesktopPeer(verifier, port);
   const cfg = { home, connect, receipts: join(profile, "codex-panel-receipts") };
+  function writable(allowed: () => Promise<boolean>) {
+    return async (): Promise<DesktopPeer> => {
+      const peer = await connect();
+      return {
+        close: peer.close,
+        async call(method, params) {
+          if (method === "thread/resume" || method === "turn/start" || method === "createChat")
+            check(await allowed());
+          return peer.call(method, params);
+        },
+      };
+    };
+  }
   async function diagnose() {
     if (!(await listening())) return "noListener";
     const peer = await openPeer(verifier, port).catch(() => null);
@@ -218,7 +251,7 @@ export function desktop(verifier: string, configuredHome = "") {
       peer.close();
     }
   }
-  async function send(id: string, text: string) {
+  async function send(id: string, text: string, allowed: () => Promise<boolean>) {
     check(uuid.test(id) && !unhandledCodexCommand(text));
     // Never silently steer a turn that started after the user opened the panel.
     const peer = await connect();
@@ -226,21 +259,21 @@ export function desktop(verifier: string, configuredHome = "") {
       const { thread, status } = await verify(home, id, peer.call);
       const cwd = directory(thread?.cwd);
       if (!cwd || !["idle", "notLoaded"].includes(String(status.type))) return { status: "busy" };
-      const bound = createDesktopSender(home, cfg.receipts, connect, { cwd, startOnly: true });
+      const bound = createDesktopSender(home, cfg.receipts, writable(allowed), { cwd, startOnly: true });
       const state = await bound(id, randomUUID(), text);
       return { status: state === "started" ? "ok" : state, id };
     } finally {
       peer.close();
     }
   }
-  async function start(project: { id: string; revision: string } | null, text: string) {
+  async function start(project: { id: string; revision: string } | null, text: string, allowed: () => Promise<boolean>) {
     check(!unhandledCodexCommand(text));
     const body = { text, images: [], selection: null, request: randomUUID() };
     const result = await manageProject(
       project
         ? { kind: "createChat", ...body, id: project.id, revision: project.revision }
         : { kind: "createProjectlessChat", ...body },
-      () => cfg,
+      () => ({ ...cfg, connect: writable(allowed) }),
     );
     return { status: result.status, id: result.threadId };
   }

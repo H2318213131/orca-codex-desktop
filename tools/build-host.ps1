@@ -39,12 +39,22 @@ try {
         Invoke-OrcaBuildStep 'pnpm' @('-C', 'mobile', 'install', '--frozen-lockfile')
     }
     $env:pnpm_config_verify_deps_before_run = 'false'
+    & (Join-Path $root 'workspace/scripts/native-codex/Build-Skydive.ps1')
     Invoke-OrcaBuildStep 'node' @('config/scripts/workspace-package-build/build-workspace-packages.mjs')
     Invoke-OrcaBuildStep 'node' @('config/scripts/cli-build/build-cli.mjs')
     Invoke-OrcaBuildStep 'node' @('config/scripts/desktop-build/execution/run-electron-vite-build.mjs')
     Invoke-OrcaBuildStep 'node' @('config/scripts/build/mobile-web-app/build-mobile-web-app-bundle.mjs')
     Invoke-OrcaBuildStep 'node' @('config/scripts/build/mobile-web-app/verify-mobile-web-app-bundle.mjs')
     Invoke-OrcaBuildStep 'node' @('config/scripts/native-build/composition/build-native-for-platform.mjs')
+    # A linked dependency may resolve outside the application. Orca only trusts addons in its own tree.
+    $security = Join-Path $app 'native/windows-security/build/Release/orca_windows_security.node'
+    if (!(Test-Path -LiteralPath $security -PathType Leaf)) {
+        Invoke-OrcaBuildStep 'node' @('config/scripts/native-build/windows/build-windows-security-addon.mjs')
+        $arch = node -p 'process.arch'
+        $security = Join-Path $app ".build/windows-security/$arch/windows-security.node"
+    }
+    Copy-Item -LiteralPath $security -Destination (Join-Path $app 'out/windows-security.node')
+    Invoke-OrcaBuildStep 'node' @('-e', 'const w=require("./out/windows-security.node"); if(!w.currentUserSid() || typeof w.setDaclSddlAsync!=="function")process.exit(1)')
     if ($OrcaResources) {
         Invoke-OrcaBuildStep 'node' @('config/scripts/orcad-distribution/template/build-local-orcad-template.mjs', (Resolve-Path -LiteralPath $OrcaResources).Path)
     }

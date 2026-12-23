@@ -1,3 +1,73 @@
+diff --git a/electron.vite.config.ts b/electron.vite.config.ts
+index 0ad44b0c9353553c2a8ecbe8e416eac0f10d4ed7..a6ec1061dbe9efff7e6bd6c11cbd32588a318faa 100644
+--- a/electron.vite.config.ts
++++ b/electron.vite.config.ts
+@@ -1,5 +1,6 @@
+ import { markdownParserAliases } from './config/build-plugins/markdown-parser-exports'
+-import { resolve } from 'node:path'
++import { createRequire } from 'node:module'
++import { dirname, resolve } from 'node:path'
+ import { defineConfig, type UserConfig } from 'electron-vite'
+ import react from '@vitejs/plugin-react'
+ import tailwindcss from '@tailwindcss/vite'
+@@ -37,6 +38,10 @@ import { reactPluginOptions } from './config/build-plugins/react-compiler'
+ import { BUNDLED_MAIN_DEPENDENCIES } from './config/build-plugins/bundled-main-dependencies'
+ import { resolveBuildSourceCommit } from './config/scripts/build-identity/build-source-commit.mjs'
+ 
++// Resolve through the declared dependency so isolated pnpm installs need no hoisted editor packages.
++const tiptap = createRequire(createRequire(import.meta.url).resolve('@tiptap/pm/state'))
++const editorEntry = (name: string) => resolve(dirname(tiptap.resolve(name)), 'index.js')
++
+ // Official CI alone injects ORCA_BUILD_IDENTITY (stable|rc) and ORCA_POSTHOG_WRITE_KEY secrets; other builds substitute literal null.
+ // Compile-time substitution gates telemetry at module load without runtime env fallback; declarations live in src/types/build-constants.d.ts.
+ const orcaBuildIdentity = process.env.ORCA_BUILD_IDENTITY
+@@ -265,12 +270,12 @@ export const electronViteConfig: UserConfig = {
+         react: resolve('node_modules/react'),
+         'react-dom': resolve('node_modules/react-dom'),
+         // Both module formats must share editor plugin keys, document nodes and decorations.
+-        'prosemirror-state': resolve('node_modules/prosemirror-state/dist/index.js'),
+-        'prosemirror-model': resolve('node_modules/prosemirror-model/dist/index.js'),
+-        'prosemirror-transform': resolve('node_modules/prosemirror-transform/dist/index.js'),
+-        'prosemirror-view': resolve('node_modules/prosemirror-view/dist/index.js'),
++        'prosemirror-state': editorEntry('prosemirror-state'),
++        'prosemirror-model': editorEntry('prosemirror-model'),
++        'prosemirror-transform': editorEntry('prosemirror-transform'),
++        'prosemirror-view': editorEntry('prosemirror-view'),
+         // Chat and Markdown must register the gapcursor selection only once.
+-        'prosemirror-gapcursor': resolve('node_modules/prosemirror-gapcursor/dist/index.js'),
++        'prosemirror-gapcursor': editorEntry('prosemirror-gapcursor'),
+         // Pin the browser-safe UMD entry so an unpatched package.json cannot bundle lib/addon-ligatures.mjs (which imports node:diagnostics_channel).
+         '@xterm/addon-ligatures': resolve(
+           'node_modules/@xterm/addon-ligatures/lib/addon-ligatures.js'
+diff --git a/src/main/ai-vault/local-codex-actions.ts b/src/main/ai-vault/local-codex-actions.ts
+index 1b75bd8468e5c6f040da4f0ceaa9f1ebe36318b9..a20c3b2430f1c240563621ecd0e1ebcf96c151f3 100644
+--- a/src/main/ai-vault/local-codex-actions.ts
++++ b/src/main/ai-vault/local-codex-actions.ts
+@@ -1,4 +1,5 @@
+ import { projectFiles, projectDownload } from './local-codex-project-files'
++import { pluginTicket } from './codex-plugin'
+ import type { Call } from './local-codex-connection'
+ import type { RuntimeStore } from '../runtime/construction/runtime-store-contract'
+ import { unavailable } from './local-codex-files'
+@@ -77,10 +78,16 @@ export async function manageLocalCodex(
+   }
+   const action = parsed.data
+   if (action.kind === 'skydive') {
+-    if (!options?.skydive || (action.command.op === 'disable' && options.skydive !== 'desktop')) {
++    if (
++      !options?.skydive ||
++      (['connect', 'disable'].includes(action.command.op) && options.skydive !== 'desktop')
++    ) {
+       return { status: 'unavailable' }
+     }
+-    return (await import('./local-skydive')).controlSkydive(action.command)
++    const check = pluginTicket()
++    const sky = await import('./local-skydive')
++    check()
++    return sky.controlSkydive(action.command, check)
+   }
+   if (action.kind === 'autoPresence') {
+     observeCodexInput(action.id, options?.deviceId ?? 'desktop', action.draft, action.turn)
 diff --git a/src/main/ai-vault/local-codex-collaboration.ts b/src/main/ai-vault/local-codex-collaboration.ts
 index 752ba4f7c65870cdcc0e1c98f8dba568eb42571f..0717400fb52b72ae8d17d3e0ae68a92b78000e72 100644
 --- a/src/main/ai-vault/local-codex-collaboration.ts
@@ -168,13 +238,161 @@ index 9a3d5407dd3d9f328fb3c9cdc5d975d86b77510c..939330622e9d5fc0399a25c4d03527fd
    }
  }
  
+diff --git a/src/main/ai-vault/local-skydive.ts b/src/main/ai-vault/local-skydive.ts
+index 98c4abf222157323551d72b859696e5fd436c2ea..81a1c215e5a51e0d3b72f80b5119966dc0d421b3 100644
+--- a/src/main/ai-vault/local-skydive.ts
++++ b/src/main/ai-vault/local-skydive.ts
+@@ -1,92 +1,62 @@
+-import { createConnection } from 'node:net'
++import { join } from 'node:path'
+ import { getAppEnvironment } from '../../shared/app-lifecycle/app-environment'
+-import { setTimeout as delay } from 'node:timers/promises'
+ import type {
+   DesktopAction,
+   DesktopResult
+ } from '../../shared/ai-vault/contracts/local-codex-actions'
++import { onSkydiveRevocation, skydiveAllowed } from './codex-plugin'
++import { createSkydiveChannel, launchHelper } from './skydive-channel'
++import { settings } from './local-codex-verified'
+ 
+-type Command = Extract<DesktopAction, { kind: 'skydive' }>['command']
+-let writing = false
+-const seen = new Set<string>()
+-
+-function ask(session: string, command: Command): Promise<string> {
+-  return new Promise((resolve, reject) => {
+-    const socket = createConnection(`\\\\.\\pipe\\orca-sky-${session}`)
+-    const fail = () => {
+-      socket.destroy()
+-      reject(new Error('Skydive unavailable'))
+-    }
+-    socket.setTimeout(8500, fail)
+-    socket.once('error', fail)
+-    let reply = ''
+-    socket.once('connect', () => {
+-      const text = command.op === 'send' ? ` ${Buffer.from(command.text).toString('base64')}` : ''
+-      socket.write(`${command.op}${text}\n`)
+-    })
+-    socket.on('data', (bytes) => {
+-      reply += bytes.toString('ascii')
+-      if (reply.length > 64) {
+-        fail()
+-        return
+-      }
+-      if (reply.endsWith('\n')) {
+-        resolve(reply.trim())
+-        socket.destroy()
+-      }
+-    })
+-    socket.once('close', () => {
+-      if (!reply.endsWith('\n')) {
+-        fail()
+-      }
+-    })
+-  })
+-}
+-
+-export async function controlSkydive(command: Command): Promise<DesktopResult> {
+-  const session = process.env.ORCA_SKYDIVE_SESSION
+-  if (process.platform !== 'win32' || !session || !/^[a-f0-9]{32}$/.test(session)) {
+-    return { status: 'unavailable' }
+-  }
+-  if (writing) {
+-    return { status: 'busy' }
+-  }
+-  if (command.op !== 'status') {
+-    if (seen.has(command.request)) {
+-      return { status: 'stale' }
+-    }
+-    seen.add(command.request)
+-    if (seen.size > 512) {
+-      seen.delete(seen.values().next().value!)
+-    }
+-    writing = true
+-  }
+-  try {
+-    if (command.op === 'open') {
+-      const state = await ask(session, { op: 'status' })
+-      if (state !== 'closed' && state !== 'collapsed') {
+-        return { status: 'ok', text: state }
+-      }
++const channel = createSkydiveChannel({
++  start: (session, valid) =>
++    launchHelper(
++      join(
++        getAppEnvironment().getAppPath(),
++        '..',
++        'scripts',
++        'native-codex',
++        'Connect-Skydive.ps1'
++      ),
++      'Desktop',
++      session,
++      valid
++    ),
++  open: async (valid) => {
++    const peer = await settings().connect()
++    try {
+       const host = getAppEnvironment()
+-      if (!host.openSkydive) {
+-        return { status: 'unavailable' }
++      if (!host.openSkydive || !valid()) {
++        throw new Error('Unavailable')
+       }
+       await host.openSkydive()
+-      for (let i = 0; i < 18; i++) {
+-        await delay(350)
+-        const text = await ask(session, { op: 'mute', request: command.request })
+-        if (!['closed', 'collapsed', 'no-mic', 'unknown-mic'].includes(text)) {
+-          return { status: 'ok', text }
+-        }
+-      }
+-      return { status: 'unknown' }
++    } finally {
++      peer.close()
+     }
+-    return { status: 'ok', text: await ask(session, command) }
+-  } catch {
+-    return { status: command.op === 'status' ? 'unavailable' : 'unknown' }
+-  } finally {
+-    if (command.op !== 'status') {
+-      writing = false
++  }
++})
++onSkydiveRevocation(channel.revoke)
++
++export async function controlSkydive(
++  command: Extract<DesktopAction, { kind: 'skydive' }>['command'],
++  check: () => void
++): Promise<DesktopResult> {
++  if (process.platform !== 'win32') {
++    return { status: 'unavailable', text: 'unsupported' }
++  }
++  if (!skydiveAllowed()) {
++    channel.revoke()
++    return { status: 'unavailable', text: 'optIn' }
++  }
++  const valid = () => {
++    try {
++      check()
++      return skydiveAllowed()
++    } catch {
++      return false
+     }
+   }
++  const text = await channel.call(command, valid)
++  check()
++  return { status: 'ok', text }
+ }
 diff --git a/src/main/ipc/ai-vault/local-codex-ipc.ts b/src/main/ipc/ai-vault/local-codex-ipc.ts
-index 59f926259c5b6ba27e883a429b96ff6a812b8e19..4b40acc903bd82dbab9ae6e55e99d763217fff46 100644
+index 6c35df9db7e0de6fd3e6d6d9156144d38312de44..ec97e4a13b5857483318013533f82349ca586beb 100644
 --- a/src/main/ipc/ai-vault/local-codex-ipc.ts
 +++ b/src/main/ipc/ai-vault/local-codex-ipc.ts
-@@ -1,8 +1,19 @@
+@@ -1,9 +1,20 @@
+-import { shell } from 'electron'
+ import { getTrustedUIRendererWindow } from '../ui'
 +import { pluginTicket } from '../../ai-vault/codex-plugin'
- import { shell } from 'electron'
++import { shell } from 'electron'
  import type { IpcHandleRegistrar } from '../lazy-ipc-handle-group'
  import type { RuntimeStore } from '../../runtime/construction/runtime-store-contract'
  
@@ -211,6 +429,38 @@ index 5eb579ceb97f4164fc1f54cb5f7042bfe11d17f2..7b711f3eb086c84adb0b9988e2e0b98a
      registerNotificationHandlers(store, runtime)
      registerSettingsHandlers(store, agentAwakeService)
      registerLazySkillsHandlers(store, runtime)
+diff --git a/src/main/plugins/panels/lazy-plugin-panel-bridge.ts b/src/main/plugins/panels/lazy-plugin-panel-bridge.ts
+index 47b89552d8acf7202c55b8967bc49b88c809c72c..29f107e80edcb85d51fad847cb081f65fea63306 100644
+--- a/src/main/plugins/panels/lazy-plugin-panel-bridge.ts
++++ b/src/main/plugins/panels/lazy-plugin-panel-bridge.ts
+@@ -88,7 +88,19 @@ export class LazyPluginPanelBridge {
+     return this.bridge?.publishEvent(event, raw, only) ?? 0
+   }
+ 
++  private readonly dataListeners = new Set<
++    (key: string, area: PluginDataArea, name: string) => void
++  >()
++
++  onDataChange(listener: (key: string, area: PluginDataArea, name: string) => void) {
++    this.dataListeners.add(listener)
++    return () => this.dataListeners.delete(listener)
++  }
++
+   dataChanged(pluginKey: string, area: PluginDataArea, key: string): void {
++    for (const listener of this.dataListeners) {
++      listener(pluginKey, area, key)
++    }
+     if (this.bridge) {
+       this.bridge.dataChanged(pluginKey, area, key)
+       return
+@@ -97,6 +109,7 @@ export class LazyPluginPanelBridge {
+   }
+ 
+   dispose(): void {
++    this.dataListeners.clear()
+     this.disposed = true
+     this.bridge?.dispose()
+   }
 diff --git a/src/main/plugins/workers/parent-process/plugin-host-process.ts b/src/main/plugins/workers/parent-process/plugin-host-process.ts
 index 8e6763bffa089548aab8ac57a076fd349e9ad7e4..74cf2bdf6973bdd0f2caf7b688f2cc53e0bd593b 100644
 --- a/src/main/plugins/workers/parent-process/plugin-host-process.ts
@@ -230,19 +480,20 @@ index 8e6763bffa089548aab8ac57a076fd349e9ad7e4..74cf2bdf6973bdd0f2caf7b688f2cc53
      execArgv: [],
      // Default JSON serialization rejects supported structured-clone payloads (BigInt, cycles, maps).
 diff --git a/src/main/runtime/rpc/methods/history/local-codex-mobile.test.ts b/src/main/runtime/rpc/methods/history/local-codex-mobile.test.ts
-index cd7970880992fffce539444993acfd7ffbbe6494..447a170bfa26fedb150ba16a0ddadea91242ac52 100644
+index 2730a2de32f4bb8855944b8d36bc6bd77017d68d..f1847739af230ab5e3ec9a19767e9a5edadffb13 100644
 --- a/src/main/runtime/rpc/methods/history/local-codex-mobile.test.ts
 +++ b/src/main/runtime/rpc/methods/history/local-codex-mobile.test.ts
-@@ -1,6 +1,8 @@
+@@ -1,7 +1,9 @@
  import { afterEach, expect, it, vi } from 'vitest'
 +import * as plugin from '../../../../ai-vault/codex-plugin'
- import { canReadMobileCodex, codexDownload } from './local-codex-mobile'
+ import { canReadMobileCodex, codexDownload, manageMobileCodex } from './local-codex-mobile'
+ import { desktopAction } from '../../../../../shared/ai-vault/contracts/local-codex-actions'
  afterEach(() => {
 +  vi.restoreAllMocks()
    vi.unstubAllEnvs()
  })
- it('limits local history to an opted-in directly paired personal phone', () => {
-@@ -13,6 +15,8 @@ it('limits local history to an opted-in directly paired personal phone', () => {
+ it('limits local history and Skydive to an opted-in directly paired personal phone', async () => {
+@@ -15,6 +17,8 @@ it('limits local history and Skydive to an opted-in directly paired personal pho
      pairedDeviceId: 'phone',
      caller: { kind: 'paired-device', deviceId: 'phone' }
    }
@@ -251,6 +502,47 @@ index cd7970880992fffce539444993acfd7ffbbe6494..447a170bfa26fedb150ba16a0ddadea9
    expect(canReadMobileCodex(phone)).toBe(true)
    for (const override of [
      { callerScope: undefined },
+diff --git a/src/main/runtime/rpc/methods/history/local-codex-mobile.ts b/src/main/runtime/rpc/methods/history/local-codex-mobile.ts
+index d5bbe8d1fbbeb344fa83ab636a3ac8156dfc1371..f286675ee9ea93a41ffced01349ce374e0c40d91 100644
+--- a/src/main/runtime/rpc/methods/history/local-codex-mobile.ts
++++ b/src/main/runtime/rpc/methods/history/local-codex-mobile.ts
+@@ -64,6 +64,12 @@ export async function manageMobileCodex(
+   if (process.env.ORCA_LOCAL_CODEX_MOBILE_SEND !== '1') {
+     return { status: 'unavailable' }
+   }
++  if (
++    action.kind === 'skydive' &&
++    (action.command.op === 'connect' || action.command.op === 'disable')
++  ) {
++    return { status: 'unavailable' }
++  }
+   await mobileCodexReader(context)
+   if (action.kind === 'createChat' || action.kind === 'createProjectlessChat') {
+     const { mobileCodexImages } = await import('./local-codex-images')
+diff --git a/src/main/runtime/rpc/server/pairing/delegated-phone-server-offers.test.ts b/src/main/runtime/rpc/server/pairing/delegated-phone-server-offers.test.ts
+index 9a798b0d242947cc99c49ee4c8a71cce1c429677..14c28de660913c8ef300195e08a98f248abe5118 100644
+--- a/src/main/runtime/rpc/server/pairing/delegated-phone-server-offers.test.ts
++++ b/src/main/runtime/rpc/server/pairing/delegated-phone-server-offers.test.ts
+@@ -24,8 +24,9 @@ describe('a relayed phone minting its own server pairing', () => {
+     vi.setSystemTime(NOW)
+     const userDataPath = mkdtempSync(join(tmpdir(), 'orca-delegated-phone-offer-'))
+     // Unpinned and loopback, as the desktop app's own server is until LAN pairing widens it.
++    const runtime = new OrcaRuntimeService()
+     const server = new OrcaRuntimeRpcServer({
+-      runtime: new OrcaRuntimeService(),
++      runtime,
+       userDataPath,
+       enableWebSocket: true,
+       wsPort: 0
+@@ -107,6 +108,8 @@ describe('a relayed phone minting its own server pairing', () => {
+       expect(registry.listDevices().filter((device) => device.scope === 'mobile')).toEqual([])
+     } finally {
+       await server.stop()
++      // The Vitest profile cannot be removed on Windows while the pairing receipts are open.
++      runtime.getExistingOrchestrationDbForReceipts()?.close()
+       rmSync(userDataPath, { recursive: true, force: true })
+     }
+   })
 diff --git a/src/preload/api/ai-vault/ai-vault-bridge.ts b/src/preload/api/ai-vault/ai-vault-bridge.ts
 index cd227c12417002027c403b62374a45c9ce837509..9be499f7fa13642ab6f7fe092c2d9e6057d64d71 100644
 --- a/src/preload/api/ai-vault/ai-vault-bridge.ts
@@ -346,6 +638,32 @@ index 6679c43e479e8125c4bb90e7289e80d6635ce20c..02155e29d45c44706f24ae09f143e839
      !!window.api?.aiVault?.localCodex?.manage &&
      !!window.api.aiVault.localCodex.send &&
      cardProps.agentRows?.detectionTarget?.kind === 'local' &&
+diff --git a/src/renderer/src/components/sidebar/SkydiveDialog.tsx b/src/renderer/src/components/sidebar/SkydiveDialog.tsx
+index e172684efab1302e57cfc14e6a879af1007cff7a..4afda6d257e9dcdb8e057aaf7c8eb22a431f6317 100644
+--- a/src/renderer/src/components/sidebar/SkydiveDialog.tsx
++++ b/src/renderer/src/components/sidebar/SkydiveDialog.tsx
+@@ -40,7 +40,7 @@ export function SkydiveDialog(props: Props) {
+ function Panel({ manage, zh }: Props) {
+   const t = useTranslate()
+   const title = t('skydive.title', 'Skydive')
+-  const sky = useSkydive(manage, createNonSecureContextUuid, zh)
++  const sky = useSkydive(manage, createNonSecureContextUuid, zh, true)
+   return (
+     <DialogContent surface="security">
+       <DialogHeader>
+diff --git a/src/shared/ai-vault/contracts/local-codex-actions.ts b/src/shared/ai-vault/contracts/local-codex-actions.ts
+index 34a2a8c857cc15ed0bde9d639f3505858969e75a..a1974e3cfc6f66da61af40f721b1575f6f72de32 100644
+--- a/src/shared/ai-vault/contracts/local-codex-actions.ts
++++ b/src/shared/ai-vault/contracts/local-codex-actions.ts
+@@ -23,7 +23,7 @@ export const desktopAction = lazyZodSchema(() => {
+       command: z.discriminatedUnion('op', [
+         z.strictObject({ op: z.literal('status') }),
+         z.strictObject({
+-          op: z.enum(['open', 'stop', 'continue', 'mute', 'disable']),
++          op: z.enum(['connect', 'open', 'stop', 'continue', 'mute', 'disable']),
+           request: id
+         }),
+         z.strictObject({
 diff --git a/src/shared/ai-vault/contracts/local-codex-history.ts b/src/shared/ai-vault/contracts/local-codex-history.ts
 index e8e446a27905452414a2804aee10fd7637c4eb99..55dbb3f1cba6d8cf99dcf58b14a11fea755de31a 100644
 --- a/src/shared/ai-vault/contracts/local-codex-history.ts
@@ -359,3 +677,86 @@ index e8e446a27905452414a2804aee10fd7637c4eb99..55dbb3f1cba6d8cf99dcf58b14a11fea
    collaboration?(id: string, enabled?: boolean): Promise<string | null>
    coordinatorWake?(id: string, session: string, enabled?: boolean): Promise<boolean>
    image?(id: string, key: string, offset: number): Promise<OriginalChunk>
+diff --git a/src/shared/ai-vault/use-skydive.ts b/src/shared/ai-vault/use-skydive.ts
+index 99591f81c774cce19ee94610131cdbb74e173410..8d6ef2872051a41b9bc07fa34da803077dcb0d99 100644
+--- a/src/shared/ai-vault/use-skydive.ts
++++ b/src/shared/ai-vault/use-skydive.ts
+@@ -4,6 +4,16 @@ import { observeHistory } from './local-codex-observer'
+ 
+ type Command = Extract<DesktopAction, { kind: 'skydive' }>['command']
+ const labels: Record<string, [string, string]> = {
++  optIn: [
++    '请在 Codex Desktop 插件设置中允许 Skydive',
++    'Enable Skydive in the Codex Desktop plugin settings'
++  ],
++  disconnected: ['请在电脑端连接助手', 'Connect the helper on the PC'],
++  declined: ['未授权助手', 'Helper permission declined'],
++  unsupported: [
++    '请检查 Windows、Skydive 和助手构建',
++    'Check Windows, Skydive and the helper build'
++  ],
+   closed: ['浮窗未打开', 'Skydive is closed'],
+   collapsed: ['浮窗已折叠', 'Skydive is collapsed'],
+   ready: ['可输入 · 麦克风已关闭', 'Ready · Microphone off'],
+@@ -15,8 +25,8 @@ const labels: Record<string, [string, string]> = {
+   ],
+   draft: ['电脑浮窗已有草稿，请先处理', 'Handle the existing desktop draft first'],
+   unavailable: [
+-    '助手未连接，请在电脑启动 Orca 时允许专用助手',
+-    'Allow the helper when starting Orca on Windows'
++    '请在电脑端检查插件授权和助手连接',
++    'Check the plugin permissions and helper connection on the PC'
+   ],
+   'check-draft': [
+     '文字已填入，请在电脑确认，勿重复发送',
+@@ -32,7 +42,7 @@ const labels: Record<string, [string, string]> = {
+   stale: ['状态已变，请核对浮窗', 'Check the current Skydive state'],
+   invalid: ['请检查输入内容', 'Check your input']
+ }
+-export function useSkydive(manage: Manage, uuid: () => string, zh: boolean) {
++export function useSkydive(manage: Manage, uuid: () => string, zh: boolean, desktop = false) {
+   const [text, setText] = useState('')
+   const [state, setState] = useState('checking')
+   const [notice, notify] = useState('')
+@@ -92,14 +102,17 @@ export function useSkydive(manage: Manage, uuid: () => string, zh: boolean) {
+     }
+   }
+   const action =
+-    state === 'paused'
+-      ? 'continue'
+-      : state === 'listening'
+-        ? 'mute'
+-        : state === 'closed' || state === 'collapsed'
+-          ? 'open'
+-          : 'send'
++    desktop && ['disconnected', 'disabled', 'declined', 'unsupported'].includes(state)
++      ? 'connect'
++      : state === 'paused'
++        ? 'continue'
++        : state === 'listening'
++          ? 'mute'
++          : state === 'closed' || state === 'collapsed'
++            ? 'open'
++            : 'send'
+   const title = {
++    connect: zh ? '连接助手（UAC）' : 'Connect helper (UAC)',
+     continue: zh ? '继续（使用额度）' : 'Continue (uses quota)',
+     mute: zh ? '停止聆听' : 'Mute',
+     open: zh ? '打开浮窗并静音' : 'Open and mute',
+@@ -121,7 +134,15 @@ export function useSkydive(manage: Manage, uuid: () => string, zh: boolean) {
+     disabled:
+       busy ||
+       (action === 'send' && (state !== 'ready' || !text.trim() || text.trim().length > 4000)),
+-    connected: !['unavailable', 'checking', 'disabled'].includes(state),
++    connected: ![
++      'unavailable',
++      'checking',
++      'disabled',
++      'disconnected',
++      'optIn',
++      'declined',
++      'unsupported'
++    ].includes(state),
+     submit: () => void run(action)
+   }
+ }

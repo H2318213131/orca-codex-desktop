@@ -16,14 +16,14 @@ export function desktopPageEndpoint(targets: unknown, port: number) {
   if (!Array.isArray(targets)) {
     throw unavailable()
   }
-  const pages = targets
-    .map(asRecord)
-    .filter(
-      (p) =>
-        p?.type === 'page' &&
-        typeof p.url === 'string' &&
-        /^app:\/\/-\/(?:index\.html)?(?:[?#]|$)/.test(p.url)
-    )
+  const pages = targets.map(asRecord).filter(
+    (p) =>
+      p?.type === 'page' &&
+      typeof p.url === 'string' &&
+      /^app:\/\/-\/(?:index\.html)?(?:[?#]|$)/.test(p.url) &&
+      // Desktop also hosts the floating pet in index.html.
+      new URL(p.url).searchParams.get('initialRoute') !== '/avatar-overlay'
+  )
   const url = pages[0]?.webSocketDebuggerUrl
   if (
     pages.length !== 1 ||

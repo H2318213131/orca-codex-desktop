@@ -1,4 +1,5 @@
 import { CodexProjectsSection } from './CodexProjectsSection'
+import { SkydiveDialog } from './SkydiveDialog'
 import { codexAgentTitle } from '../../../../shared/ai-vault/local-codex-active'
 import { AddCodexProject } from './AddCodexProject'
 import {
@@ -113,6 +114,7 @@ export default function CodexProjects({
           actions={
             expanded ? (
               <div className="flex items-center">
+                {api.manage && <SkydiveDialog manage={api.manage} zh={zh} />}
                 {api.organize && list?.desktop && (
                   <Button
                     size="icon-xs"

@@ -64,13 +64,24 @@ export async function readCodexDownload(
 }
 export async function manageLocalCodex(
   input: unknown,
-  options?: { includeDownloads?: boolean; store?: RuntimeStore; deviceId?: string }
+  options?: {
+    includeDownloads?: boolean
+    store?: RuntimeStore
+    deviceId?: string
+    skydive?: 'desktop' | 'mobile'
+  }
 ): Promise<DesktopResult> {
   const parsed = desktopAction.safeParse(input)
   if (!parsed.success) {
     return { status: 'unavailable' }
   }
   const action = parsed.data
+  if (action.kind === 'skydive') {
+    if (!options?.skydive || (action.command.op === 'disable' && options.skydive !== 'desktop')) {
+      return { status: 'unavailable' }
+    }
+    return (await import('./local-skydive')).controlSkydive(action.command)
+  }
   if (action.kind === 'autoPresence') {
     observeCodexInput(action.id, options?.deviceId ?? 'desktop', action.draft, action.turn)
     return { status: 'ok' }

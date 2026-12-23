@@ -11,7 +11,9 @@ out = root / 'release'
 out.mkdir(exist_ok=True)
 target = out / f"{manifest['id']}-{manifest['version']}.zip"
 paths = ['orca-plugin.json', 'tsconfig.json', 'worker/main.mjs', 'runtime/provider.cjs',
-         'runtime/NOTICE.txt', 'src/panel.tsx', 'src/panel.test.tsx', 'src/protocol.ts',
+         'runtime/NOTICE.txt', 'src/panel.tsx', 'src/Skydive.tsx', 'src/panel.test.tsx', 'src/protocol.ts',
+         'src/panel.check.ts', 'worker/skydive.mjs', 'scripts/native-codex/Connect-Skydive.ps1',
+         'scripts/native-codex/SkydiveSession.cs', 'scripts/native-codex/SkydiveWindow.cs',
          'Open-Codex.cmd', 'scripts/native-codex/open.ps1', 'scripts/native-codex/activate.py',
          'scripts/native-codex/desktop.ps1', 'scripts/native-codex/verify.ps1', 'README.md']
 files = {manifest['id'] + '/' + name: source / name for name in paths}

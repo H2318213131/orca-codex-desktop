@@ -1,4 +1,5 @@
 import { useMobileCodexPresence } from './MobileCodexIdle'
+import { useMobileCodexDraftScope } from './use-mobile-codex-draft-scope'
 import { MobileCodexWorkspaceSidebar, MobileCodexTabSheets } from './MobileCodexWorkspaceSidebar'
 import { useLocalCodexCompact } from '../../../src/shared/ai-vault/use-local-codex-compact'
 import type { CodexWorkspaceTabs } from './use-codex-workspace-tabs'
@@ -115,7 +116,7 @@ export function MobileLocalCodexChat({
       setSaving(false)
     }
   }
-  const scope = 'local-codex:' + hostId + ':' + id
+  const scope = useMobileCodexDraftScope(hostId, id)
   const keyboardLift = useMobileSessionKeyboardLift(useSafeAreaInsets().bottom)
   const sidebar = useMobileSessionSidebar(useResponsiveLayout().isWideLayout)
   const dictation = useMobileChatDictation({
@@ -124,7 +125,7 @@ export function MobileLocalCodexChat({
     hostId,
     onBack: back,
     route: {
-      key: scope,
+      key: 'local-codex:' + hostId + ':' + id,
       name: HOST_INDEX_ROUTE,
       title: thread.title,
       paneKey: undefined,
@@ -239,8 +240,7 @@ export function MobileLocalCodexChat({
           <>
             {file?.kind === 'preview' && (
               <CodexFileMenu
-                path={workspace.presentationFile?.relativePath ?? workspace.preview?.path}
-                text={workspace.preview?.imageMime ? undefined : workspace.preview?.text}
+                {...workspace.fileActions}
                 insert={workspace.insertFile}
                 zh={zh}
                 notify={showToast}
@@ -301,6 +301,7 @@ export function MobileLocalCodexChat({
       {file && (
         <MobileCodexWorkspaceFiles
           pane={file}
+          download={workspace.fileActions.download}
           hostId={hostId}
           notify={showToast}
           id={id}

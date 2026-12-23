@@ -1,6 +1,7 @@
 import { afterEach, assert, mockHost, mount, test, type TestPanel } from "orca/testing";
+import { settings } from "orca";
 import * as ui from "./panel";
-import type { Action } from "./protocol";
+import type { Action, SkydiveCommand } from "./protocol";
 let panel: TestPanel | undefined;
 afterEach(() => panel?.unmount());
 const data = {
@@ -127,6 +128,228 @@ test("pinned side chat and waiting state keep their own target and usage", async
   await panel.press({ testId: "side" });
   assert.ok(panel.find({ label: "上下文剩余 20%" }));
   assert.ok(panel.find({ text: /等待回答/ }));
+  assert.deepEqual(panel.errors, []);
+  assert.deepEqual(panel.warnings, []);
+});
+
+test("Skydive requires explicit opt-in, independent of conversation access", async () => {
+  const calls: Action[] = [];
+  panel = await mount(ui, {
+    host: mockHost({
+      settings: { allowSend: true },
+      requests: {
+        desktop: (action) => {
+          calls.push(action);
+          return { skydive: "disconnected" };
+        },
+      },
+    }),
+  });
+  assert.equal(panel.find({ text: "Skydive" }), null);
+  await settings.set("allowSkydive", "true");
+  await panel.settled();
+  assert.equal(panel.find({ text: "Skydive" }), null);
+  await settings.set("allowSkydive", true);
+  await panel.settled();
+  assert.equal(calls.length, 0);
+  await panel.press({ text: "Skydive" });
+  await settings.set("allowSkydive", false);
+  await panel.settled();
+  assert.ok(panel.find({ text: "读取会话目录" }));
+  assert.equal(panel.find({ text: "连接助手" }), null);
+  assert.equal(panel.find({ text: "Skydive" }), null);
+  assert.deepEqual(calls, [{ kind: "skydive", command: { op: "status" } }]);
+  assert.deepEqual(panel.refusals, []);
+});
+
+async function mountSkydive(...responses: (string | { error: string } | Error)[]) {
+  const calls: SkydiveCommand[] = [];
+  panel = await mount(ui, {
+    host: mockHost({
+      settings: { allowSkydive: true, allowSend: false },
+      requests: {
+        desktop: (action) => {
+          assert.equal(action.kind, "skydive");
+          calls.push(action.command);
+          const next = responses.shift();
+          if (next instanceof Error) throw next;
+          assert.ok(next);
+          return typeof next === "string" ? { skydive: next } : next;
+        },
+      },
+    }),
+  });
+  assert.equal(calls.length, 0);
+  await panel.press({ text: "Skydive" });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], { op: "status" });
+  return { screen: panel, calls };
+}
+
+test("only Connect requests elevation, including after refusal and closing the helper", async () => {
+  const { screen, calls } = await mountSkydive(
+    "disconnected",
+    "declined",
+    "closed",
+    "listening",
+    "ready",
+    "disconnected",
+  );
+  assert.ok(screen.find({ text: /Windows 管理员授权/ }));
+  assert.ok(screen.find({ text: /共享屏幕/ }));
+  await screen.press({ text: "连接助手" });
+  assert.ok(screen.find({ text: /已取消 Windows 授权/ }));
+  await screen.press({ text: "连接助手" });
+  await screen.press({ text: "打开浮窗并静音" });
+  assert.equal(screen.find({ text: "发送到 Skydive" }), null);
+  await screen.press({ text: "停止聆听" });
+  assert.equal(screen.find({ text: "发送到 Skydive" })?.disabled, true);
+  await screen.press({ text: "关闭助手" });
+  assert.ok(screen.find({ text: "连接助手" }));
+  assert.deepEqual(
+    calls.map((c) => c.op),
+    ["status", "connect", "connect", "open", "mute", "disable"],
+  );
+  const keys = calls.flatMap((c) => (c.op === "status" ? [] : [c.request]));
+  assert.equal(keys.length, new Set(keys).size);
+  for (const key of keys) assert.match(key, /^[A-Za-z0-9-]{8,100}$/);
+  assert.deepEqual(screen.errors, []);
+  assert.deepEqual(screen.warnings, []);
+});
+
+test("send only in ready state, stop the task directly, resume only an actual quota pause", async () => {
+  const { screen, calls } = await mountSkydive(
+    "ready",
+    "running-sent",
+    "paused",
+    "running",
+    "ready",
+  );
+  await screen.type({ label: "Skydive 任务" }, "  Example  ");
+  await screen.press({ text: "发送到 Skydive" });
+  assert.equal(screen.valueOf({ label: "Skydive 任务" }), "");
+  const sent = calls[1];
+  assert.ok(sent.op === "send");
+  assert.equal(sent.text, "Example");
+  await screen.type({ label: "Skydive 任务" }, "Next");
+  assert.equal(screen.find({ text: "发送到 Skydive" }), null);
+  assert.equal(screen.find({ text: "继续（使用额度）" }), null);
+  await screen.press({ text: "刷新状态" });
+  assert.ok(screen.find({ text: /继续将消耗额度/ }));
+  await screen.press({ text: "继续（使用额度）" });
+  assert.equal(screen.find({ text: "继续（使用额度）" }), null);
+  await screen.press({ text: "停止任务" });
+  assert.equal(screen.valueOf({ label: "Skydive 任务" }), "Next");
+  assert.deepEqual(
+    calls.map((c) => c.op),
+    ["status", "send", "status", "continue", "stop"],
+  );
+  assert.deepEqual(screen.errors, []);
+});
+
+test("missing or ambiguous receipts retain the draft and block resubmission after refresh", async () => {
+  const { screen, calls } = await mountSkydive(
+    "ready",
+    "check-draft",
+    "ready",
+    { error: "unconfirmed" },
+    "ready",
+    new Error("timeout"),
+    "ready",
+    "unknown",
+    "ready",
+  );
+  await screen.type({ label: "Skydive 任务" }, "Keep this");
+  for (let i = 1; i <= 4; i++) {
+    await screen.press({ text: "发送到 Skydive" });
+    assert.equal(screen.find({ text: "发送到 Skydive" }), null);
+    await screen.press({ text: "返回会话" });
+    await screen.press({ text: "Skydive" });
+    assert.equal(screen.valueOf({ label: "Skydive 任务" }), "Keep this");
+    assert.equal(screen.find({ text: "发送到 Skydive" })?.disabled, true);
+    assert.equal(calls.filter((c) => c.op === "send").length, i);
+    await screen.press({ text: "已核对浮窗" });
+  }
+  assert.deepEqual(screen.errors, []);
+});
+
+test("revocation invalidates late receipts and preserves the unconfirmed draft", async () => {
+  let started!: () => void;
+  let finish!: () => void;
+  const inFlight = new Promise<void>((resolve) => (started = resolve));
+  const receipt = new Promise<void>((resolve) => (finish = resolve));
+  let sends = 0;
+  panel = await mount(ui, {
+    host: mockHost({
+      settings: { allowSkydive: true },
+      requests: {
+        desktop: async (action) => {
+          assert.equal(action.kind, "skydive");
+          if (action.command.op === "status") return { skydive: "ready" };
+          assert.equal(action.command.op, "send");
+          sends++;
+          started();
+          await receipt;
+          return { skydive: "running-sent" };
+        },
+      },
+    }),
+  });
+  await panel.press({ text: "Skydive" });
+  await panel.type({ label: "Skydive 任务" }, "In flight");
+  const sending = panel.press({ text: "发送到 Skydive" });
+  await inFlight;
+  await settings.set("allowSkydive", false);
+  finish();
+  await sending;
+  assert.equal(panel.find({ text: "Skydive" }), null);
+  await settings.set("allowSkydive", true);
+  await panel.settled();
+  await panel.press({ text: "Skydive" });
+  assert.equal(panel.valueOf({ label: "Skydive 任务" }), "In flight");
+  assert.equal(panel.find({ text: "发送到 Skydive" })?.disabled, true);
+  assert.equal(sends, 1);
+  assert.deepEqual(panel.errors, []);
+});
+
+test("enhanced host directs users to the native control without a duplicate UAC prompt", async () => {
+  const { screen, calls } = await mountSkydive("native");
+  assert.ok(screen.find({ text: /标题栏/ }));
+  assert.equal(screen.find({ text: "连接助手" }), null);
+  assert.equal(screen.find({ label: "Skydive 任务" }), null);
+  await screen.press({ text: "返回会话" });
+  assert.deepEqual(calls, [{ op: "status" }]);
+  assert.deepEqual(screen.errors, []);
+});
+
+test("ordinary and Skydive drafts stay isolated across navigation", async () => {
+  const calls: Action[] = [];
+  panel = await mount(ui, {
+    host: mockHost({
+      settings: { allowSkydive: true, allowSend: true },
+      requests: {
+        desktop: (action) => {
+          calls.push(action);
+          return action.kind === "list" ? data : { skydive: "ready" };
+        },
+      },
+    }),
+  });
+  await panel.press({ text: "读取会话目录" });
+  await panel.press({ text: "新聊天" });
+  await panel.type({ label: "消息" }, "Conversation");
+  await panel.press({ text: "Skydive" });
+  assert.equal(panel.valueOf({ label: "Skydive 任务" }), "");
+  await panel.type({ label: "Skydive 任务" }, "Desktop");
+  await panel.press({ text: "返回会话" });
+  assert.equal(panel.valueOf({ label: "消息" }), "Conversation");
+  await panel.press({ text: "Skydive" });
+  assert.equal(panel.valueOf({ label: "Skydive 任务" }), "Desktop");
+  assert.deepEqual(calls, [
+    { kind: "list" },
+    { kind: "skydive", command: { op: "status" } },
+    { kind: "skydive", command: { op: "status" } },
+  ]);
   assert.deepEqual(panel.errors, []);
   assert.deepEqual(panel.warnings, []);
 });

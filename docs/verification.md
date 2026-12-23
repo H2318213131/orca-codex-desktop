@@ -5,7 +5,7 @@
 ## 独立插件
 
 ```powershell
-node --test tests/worker.test.mjs
+node --test tests/worker.test.mjs tests/skydive.test.mjs
 pwsh -File tests/paths.ps1
 orca plugin validate .\plugin --json
 orca plugin inspect .\plugin --json
@@ -33,10 +33,24 @@ node workspace/orca/node_modules/typescript/bin/tsc -p plugin --noEmit
 ```powershell
 $env:ORCA_BACKGROUND_LAUNCH='1'
 $files = git ls-files -- 'src/main/ai-vault/local-codex-*.test.ts' 'src/shared/ai-vault/local-codex-*.test.ts' 'src/main/runtime/rpc/methods/history/local-codex-mobile.test.ts' 'src/renderer/src/components/activity/threads/local-codex-activity.test.ts'
+$files += @('src/main/ai-vault/skydive-channel.test.ts', 'src/main/runtime/rpc/server/pairing/network/mobile-direct-routing.test.ts', 'src/main/runtime/rpc/server/pairing/delegated-phone-server-offers.test.ts')
 node node_modules/vitest/vitest.mjs run --config config/vitest.config.ts $files --maxWorkers=2
+Push-Location mobile
+node ../node_modules/vitest/vitest.mjs run src/agent-history/use-mobile-codex-draft-scope.test.ts --maxWorkers=1
+Pop-Location
 ```
 
 隔离验收时，先核对未授权时不可读，然后在插件管理页面审核并加载。打开同一条专用测试会话，检查独立面板和原生界面是否一致。停用后检查桌面请求被拒绝，项目入口消失。重新启用后需要再次核查协作授权。不要用真实业务会话验证写入、回退或删除。
+
+## 权限与回执
+
+- 用单独的 Orca 测试配置安装 ZIP。核对插件 `local.codex-desktop-bridge` 的版本、指纹及实际来源，授权前不得读取目录。重新启动隔离窗口后检查状态，停用后重新检查入口和请求是否都已关闭。
+- 面板测试使用模拟状态。检查默认不连接、用户主动连接、取消 UAC、已授权后撤销、未知回执保留草稿、官方暂停时才可继续，以及增强宿主只由原生侧栏管理连接。命名管道与真实 UI 是两个验证步骤。组件测试通过无法证明当前机器的真实浮窗控件可用。
+- 日常验证只检查经授权的汇总数据。真实发送、账号额度确认和可控制电脑的 Skydive 操作需另行授权。不要使用业务会话生成演示图。
+
+## 文档截图
+
+[场景](../plugin/src/panel.check.ts)提供 `welcome`、`catalog`、`chat` 和 `skydive`。在空白隔离配置的隐藏窗口中运行 `orca plugin shot ./plugin --panel conversations --scenario catalog --theme dark --width 428 --out catalog.png`。分别检查深色与浅色。截图命令报告成功时仍要核对内容。若后台合成器返回上一帧，用同一隐藏渲染器重放场景，仅截图 `[data-plugin-shot-replay]` 对应的合成组件。不要发布完整窗口。
 
 ## 重新生成安装包
 

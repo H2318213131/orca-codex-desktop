@@ -1,4 +1,5 @@
 import { shell } from 'electron'
+import { getTrustedUIRendererWindow } from '../ui'
 import type { IpcHandleRegistrar } from '../lazy-ipc-handle-group'
 import type { RuntimeStore } from '../../runtime/construction/runtime-store-contract'
 
@@ -19,8 +20,15 @@ export function registerLocalCodexHistory(ipc: IpcHandleRegistrar, store?: Runti
   ipc.handle('aiVault:localCodexAnswer', async (_event, input) =>
     (await import('../../ai-vault/local-codex-questions')).localQuestions.answer(input)
   )
-  ipc.handle('aiVault:localCodexManage', async (_event, action) =>
-    (await import('../../ai-vault/local-codex-actions')).manageLocalCodex(action, { store })
+  ipc.handle('aiVault:localCodexManage', async (event, action) =>
+    (await import('../../ai-vault/local-codex-actions')).manageLocalCodex(action, {
+      store,
+      skydive:
+        event.sender === getTrustedUIRendererWindow()?.webContents &&
+        event.senderFrame === event.sender.mainFrame
+          ? 'desktop'
+          : undefined
+    })
   )
   ipc.handle('aiVault:localCodexModel', async (_event, change) =>
     (await import('../../ai-vault/local-codex-model')).setLocalCodexModel(change)

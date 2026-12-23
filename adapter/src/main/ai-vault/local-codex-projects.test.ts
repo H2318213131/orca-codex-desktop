@@ -58,11 +58,48 @@ it('keeps projectless creation path-free and cannot replay it into a project', a
       expect(desktopAction.safeParse({ ...action, ...extra }).success).toBe(false)
     }
     const threadId = randomUUID()
+    const invoke = runInNewContext(`(${invokeDesktop})`)
+    const targets: unknown[] = []
+    const assets = new Set<number>()
+    const factories: Record<string, boolean> = {}
+    const runtime = Object.assign(
+      () => ({
+        N: (input: { target: unknown; additionalUserInput: unknown[]; turnTrigger: string }) => {
+          targets.push(input.target)
+          return {
+            kind: 'creation',
+            projectlessOutputDirectory: root,
+            result: {
+              conversationId: threadId,
+              status: 'created',
+              firstTurn: {
+                status:
+                  input.turnTrigger === 'composer' && !input.additionalUserInput.length
+                    ? 'accepted'
+                    : 'unknown'
+              }
+            }
+          }
+        }
+      }),
+      {
+        c: { ndjw: { exports: { G: {} } }, Wbxh: { exports: { M: {}, F: () => true } } },
+        m: factories,
+        u: (id: number) =>
+          `assets/async/${id}.${[992177, 632354].includes(id) ? 'a1234' : 'undefined'}.js`,
+        e: async (id: number) => {
+          assets.add(id)
+          if (id === 632354 && assets.has(992177)) {
+            factories.A8df = true
+          }
+        }
+      }
+    )
     const call: Call = async (method, data) => {
       if (method !== 'createChat' || data.root !== undefined || data.id !== undefined) {
         throw new Error('Unexpected project')
       }
-      return { status: 'ok', threadId }
+      return invoke({ runtime }, method, data)
     }
     const config = () => ({
       home: root,
@@ -70,10 +107,47 @@ it('keeps projectless creation path-free and cannot replay it into a project', a
       connect: async () => ({ call, close() {} })
     })
     expect(await manageProject(action, config)).toEqual({ status: 'ok', threadId })
+    expect(await manageProject(action, config)).toEqual({ status: 'ok', threadId })
+    expect(targets).toEqual([{ type: 'projectless' }])
     expect(await manageProject({ ...action, text: 'changed' }, config)).toEqual({ status: 'stale' })
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+it('only replaces a manually named conversation if both copies still have the expected title', async () => {
+  const invoke = runInNewContext(`(${invokeDesktop})`)
+  const threadId = randomUUID()
+  let name = 'Edited once'
+  const conversation = { title: name }
+  const client = {
+    sendRequest: async () => ({ thread: { name } }),
+    getConversation: async () => conversation,
+    setThreadTitle: async (
+      id: string,
+      title: string,
+      options: { source: string; expectedTitle: string; requireAcknowledgement: boolean }
+    ) => {
+      if (
+        id !== threadId ||
+        options.source !== 'manual' ||
+        !options.requireAcknowledgement ||
+        options.expectedTitle !== name
+      ) {
+        return false
+      }
+      conversation.title = name = title
+      return true
+    }
+  }
+  const rename = () =>
+    invoke({ client }, 'rename', { threadId, title: 'Edited twice', previous: 'Edited once' })
+  conversation.title = 'Changed elsewhere'
+  expect(await rename()).toEqual({ status: 'stale' })
+  expect(name).toBe('Edited once')
+  conversation.title = name
+  expect(await rename()).toEqual({ status: 'ok' })
+  expect(await rename()).toEqual({ status: 'stale' })
 })
 
 it('projects only unique local roots without modifying persisted ordering or archives', () => {

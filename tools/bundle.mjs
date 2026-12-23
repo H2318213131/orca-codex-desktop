@@ -37,7 +37,7 @@ assert(bytes.length<1024*1024)
 mkdirSync(out,{recursive:true})
 writeFileSync(join(out,'provider.cjs'),bytes)
 mkdirSync(join(root,'plugin/scripts/native-codex'),{recursive:true})
-for (const name of ['Open-Codex.cmd','scripts/native-codex/verify.ps1','scripts/native-codex/open.ps1','scripts/native-codex/desktop.ps1','scripts/native-codex/activate.py']){
+for (const name of ['Open-Codex.cmd','scripts/native-codex/verify.ps1','scripts/native-codex/open.ps1','scripts/native-codex/desktop.ps1','scripts/native-codex/activate.py','scripts/native-codex/Connect-Skydive.ps1','scripts/native-codex/SkydiveSession.cs','scripts/native-codex/SkydiveWindow.cs']){
   copyFileSync(join(root,'launcher',name),join(root,'plugin',name))
 }
 writeFileSync(join(out,'NOTICE.txt'),[readFileSync(join(root,'LICENSE'),'utf8'),...[...licenses].sort().map(([k,v])=>k+'\n'+v)].join('\n\n'))

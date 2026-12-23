@@ -76,6 +76,7 @@ export async function manageMobileCodex(
   return (await import('../../../../ai-vault/local-codex-actions')).manageLocalCodex(action, {
     store: action.kind === 'files' && action.query ? context.runtime.requireStore() : undefined,
     deviceId: context.pairedDeviceId ?? undefined,
+    skydive: 'mobile',
     includeDownloads: true
   })
 }

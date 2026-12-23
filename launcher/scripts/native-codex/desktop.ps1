@@ -10,7 +10,15 @@ function Resolve-CodexDesktopEntry {
         $_.VisualElements -and $_.VisualElements.AppListEntry -ne 'none' -and
         $_.EntryPoint -eq 'Windows.FullTrustApplication' -and $_.Executable -match '\.exe$'
     })
-    if ($visible.Count -ne 1 -or $visible[0].Id -notmatch '^[A-Za-z][A-Za-z0-9.-]*$') {
+    # Desktop and Skydive may share an executable. Only Desktop owns the codex URI.
+    $handlers = @($visible | Where-Object {
+        @($_.Extensions.Extension | Where-Object {
+            $_.Category -eq 'windows.protocol' -and $_.Protocol.Name -eq 'codex'
+        }).Count -gt 0
+    })
+    if ($handlers.Count) { $visible = $handlers }
+    if ($visible.Count -ne 1 -or $visible[0].Id -eq 'Skydive' -or
+        $visible[0].Id -notmatch '^[A-Za-z][A-Za-z0-9.-]*$') {
         throw 'Cannot identify a unique desktop application in the package manifest.'
     }
     $root = [IO.Path]::GetFullPath($Package.InstallLocation).TrimEnd('\') + '\'

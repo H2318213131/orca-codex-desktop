@@ -21,9 +21,14 @@ function supportsDesktop(props: NewWorktreeModalProps) {
   )
 }
 
-export function projectlessChatAction(props: NewWorktreeModalProps) {
+export function desktopActions(props: NewWorktreeModalProps) {
   const open = props.onOpenCodexChat
-  return open && supportsDesktop(props) ? () => open(PROJECTLESS_DRAFT_ID) : undefined
+  return open && supportsDesktop(props) && props.client && props.hostId
+    ? {
+        onOpenCodexChat: () => open(PROJECTLESS_DRAFT_ID),
+        skydive: { client: props.client, hostId: props.hostId }
+      }
+    : {}
 }
 
 export function desktopScopeFor(
