@@ -6774,50 +6774,6 @@ index 096bc1dd85d80a148d03053fc6395821ba91e80e..3a62407f54a0fc67f4b83ce435e38fca
      )
      configureRuntimeAiVaultSessionDelete((environmentId, args) =>
        deleteRuntimeAiVaultSession(getRuntimeEnvironmentRegistryRoot(), environmentId, args)
-diff --git a/src/main/ipc/mobile.ts b/src/main/ipc/mobile.ts
-index 6fa75c411bfa4598b6868ce1edfd410bf841f5ee..8af3a51b9e6509cac3ce8891e971d7aee49a89a8 100644
---- a/src/main/ipc/mobile.ts
-+++ b/src/main/ipc/mobile.ts
-@@ -1,4 +1,8 @@
- import { usesLegacyE2EE } from '../runtime/rpc/server/pairing/device-sighting'
-+import {
-+  allowPhoneRelay,
-+  phoneRoute
-+} from '../runtime/rpc/server/pairing/network/paired-phone-routing'
- import { app, ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
- import type { IpcHandleRegistrar } from './lazy-ipc-handle-group'
- import type { RuntimeAccessGrant } from '../../shared/remote-runtime/host-catalog/runtime-access-grants'
-@@ -175,12 +179,30 @@ export function registerMobileHandlers(
-           name: d.name,
-           pairedAt: d.pairedAt,
-           lastSeenAt: d.lastSeenAt,
-+          connectionRoute: phoneRoute(d, all),
-           usesLegacyEncryption: usesLegacyE2EE(d),
-           ...(usesOlderPairingMethod(d, all) ? { olderPairingMethod: true as const } : {})
-         }))
-     }
-   })
- 
-+  ipc.handle('mobile:enablePhoneRelay', (event, args: { deviceId: string }) => {
-+    const registry = rpcServer.getDeviceRegistry()
-+    if (
-+      !registry ||
-+      !isWindowRenderer(event) ||
-+      event.senderFrame !== event.sender.mainFrame ||
-+      typeof args?.deviceId !== 'string'
-+    ) {
-+      return false
-+    }
-+    const status = dependencies.getRelayStatus?.().status
-+    if (status !== 'registered' && status !== 'standby') {
-+      return false
-+    }
-+    return allowPhoneRelay(registry, args.deviceId)
-+  })
-+
-   ipc.handle('mobile:listRuntimeAccessGrants', () => {
-     const registry = rpcServer.getDeviceRegistry()
-     if (!registry) {
 diff --git a/src/main/ipc/notifications/native-notification-delivery.ts b/src/main/ipc/notifications/native-notification-delivery.ts
 index c1aec92787e3e359305c6b78d1a2653732f75e54..d2b89587c2fe5550f6e1c9906f4d285c4eeca6ee 100644
 --- a/src/main/ipc/notifications/native-notification-delivery.ts
@@ -7056,34 +7012,6 @@ index 0167389c39cae78b3fdbda62e46dda564d7c0651..5eb579ceb97f4164fc1f54cb5f7042bf
        ensureStructuredSessionOwnership,
        getAdditionalCodexHomePaths: lifecycleOptions.getAdditionalAiVaultCodexHomePaths,
        getFolderWorkspacePathsById: () => folderWorkspacePathsFromList(store.getFolderWorkspaces()),
-diff --git a/src/main/ipc/register-lazy-mobile-handlers.ts b/src/main/ipc/register-lazy-mobile-handlers.ts
-index 81ce27162ebcdc6e26a9da952503bddda769a928..b2ffe1764256709953b6e3400f1d79113b8f33ab 100644
---- a/src/main/ipc/register-lazy-mobile-handlers.ts
-+++ b/src/main/ipc/register-lazy-mobile-handlers.ts
-@@ -9,6 +9,7 @@ const LAZY_MOBILE_CHANNELS = [
-   'mobile:getPairingQR',
-   'mobile:getRuntimePairingUrl',
-   'mobile:listDevices',
-+  'mobile:enablePhoneRelay',
-   'mobile:listRuntimeAccessGrants',
-   'mobile:revokeDevice',
-   'mobile:revokeRuntimeAccess',
-diff --git a/src/main/ipc/settings/settings-set-handler.ts b/src/main/ipc/settings/settings-set-handler.ts
-index 92765bda81e342b444e349326473293be7f2a69d..680c73b0834b4dacc8ba6c1a5af8d736350491b1 100644
---- a/src/main/ipc/settings/settings-set-handler.ts
-+++ b/src/main/ipc/settings/settings-set-handler.ts
-@@ -120,6 +120,11 @@ export async function handleSettingsSet(
-       args.mobilePairingCustomAddresses
-     )
-   }
-+  if ('mobileDirectFallbackAddresses' in args) {
-+    sanitizedArgs.mobileDirectFallbackAddresses = normalizeMobilePairingCustomAddresses(
-+      args.mobileDirectFallbackAddresses
-+    )
-+  }
-   if (args.theme) {
-     nativeTheme.themeSource = args.theme
-   }
 diff --git a/src/main/managed-agent-cli/managed-agent-cli-registry.ts b/src/main/managed-agent-cli/managed-agent-cli-registry.ts
 index ed9767ca5741ccec0e569dc4efa8c3f1a0b85a0c..beaf396de11763d94b73b237436023713c307ef9 100644
 --- a/src/main/managed-agent-cli/managed-agent-cli-registry.ts
@@ -8349,18 +8277,10 @@ index f32f0b380384b5e83032533434f9bda37e25e41a..0884db44e6193156d7c093da7fe4e933
        // Resolved, so a phone can tell a reported value from an older host's absence.
        nativeChatCiResultLines: nativeChatShowsCiResultLines(settings),
 diff --git a/src/main/runtime/construction/runtime-store-contract.ts b/src/main/runtime/construction/runtime-store-contract.ts
-index 908cda9f2089209cc62a062b7ee19f478e13b8d4..a9db86b61a456bdebfa166a2bb40a263dede59ff 100644
+index 908cda9f2089209cc62a062b7ee19f478e13b8d4..de4121c55527127ffbdce50ff739a7c0dc7d202c 100644
 --- a/src/main/runtime/construction/runtime-store-contract.ts
 +++ b/src/main/runtime/construction/runtime-store-contract.ts
-@@ -133,6 +133,7 @@ export type RuntimeStore = {
-   getMobileClientTabSelections?: Store['getMobileClientTabSelections']
-   setMobileClientTabSelections?: Store['setMobileClientTabSelections']
-   getSettings(): {
-+    mobileDirectFallbackAddresses?: GlobalSettings['mobileDirectFallbackAddresses']
-     browserClientHostedRemoteEnabled?: GlobalSettings['browserClientHostedRemoteEnabled']
-     autoRenameBranchFromWork?: GlobalSettings['autoRenameBranchFromWork']
-     nativeChatAutoName?: GlobalSettings['nativeChatAutoName']
-@@ -255,6 +256,7 @@ export type RuntimeStore = {
+@@ -255,6 +255,7 @@ export type RuntimeStore = {
      nativeChatQueueFollowUps?: GlobalSettings['nativeChatQueueFollowUps']
      nativeChatCiResultLines?: GlobalSettings['nativeChatCiResultLines']
      nativeChatAutoContinueAfterUsageLimit?: GlobalSettings['nativeChatAutoContinueAfterUsageLimit']
@@ -9508,140 +9428,6 @@ index 0becd5e46dbca92031b4dec3d49584c708cce071..6bcf75a8b6265a3e13e1f6201df3de16
    })
    return {
      request: {
-diff --git a/src/main/runtime/rpc/server/pairing/device-registry-store.ts b/src/main/runtime/rpc/server/pairing/device-registry-store.ts
-index 3b568451dade0690550bece3c705361586efcf0b..c051e09f25666ea4906a36ef2b07973670b5e78d 100644
---- a/src/main/runtime/rpc/server/pairing/device-registry-store.ts
-+++ b/src/main/runtime/rpc/server/pairing/device-registry-store.ts
-@@ -215,7 +215,14 @@ function pairedDevicesKeyOf(devices: readonly DeviceEntry[]): string {
-       .map((device) =>
-         device.scope === 'runtime'
-           ? device.deviceId
--          : [device.deviceId, device.name, usesLegacyE2EE(device), device.bearerRetired === true]
-+          : [
-+              device.deviceId,
-+              device.name,
-+              usesLegacyE2EE(device),
-+              device.bearerRetired === true,
-+              device.mobilePairingConnectionMode,
-+              !!device.relayBinding && device.relayBinding.inviteExpiresAt === undefined
-+            ]
-       )
-   )
- }
-diff --git a/src/main/runtime/rpc/server/pairing/network/pairing-direct-endpoints.ts b/src/main/runtime/rpc/server/pairing/network/pairing-direct-endpoints.ts
-index f90dbc5a731dad51248b6a4b10f6d0a1913aeab4..889bacb956c9ec463fc43daee876aae2a8a25441 100644
---- a/src/main/runtime/rpc/server/pairing/network/pairing-direct-endpoints.ts
-+++ b/src/main/runtime/rpc/server/pairing/network/pairing-direct-endpoints.ts
-@@ -5,6 +5,12 @@ import {
-   type DefaultRouteInterfaceLookup
- } from './pairing-network-interfaces'
- import { getWindowsDefaultRouteInterfaceNames } from './windows-default-route-interfaces'
-+import { isVirtualBridgeInterface } from '../../../../../../shared/remote-runtime/pairing/pairing-address-auto-selection'
-+import {
-+  directFallbackAddress,
-+  type MobileDirectSettings
-+} from '../../../../../../shared/remote-runtime/pairing/mobile-direct-fallback'
-+import { normalizeMobilePairingCustomAddresses } from '../../../../../../shared/remote-runtime/pairing/mobile-pairing-custom-address'
- 
- // The route lookup only ranks adapters; addresses are read fresh so a moved one shows at once.
- const DEFAULT_ROUTE_CACHE_MS = 30_000
-@@ -19,11 +25,26 @@ export function createPairingDirectEndpointsReader(
-   readBoundEndpoint: () => string | null,
-   lookup: DefaultRouteInterfaceLookup = getWindowsDefaultRouteInterfaceNames,
-   now: () => number = Date.now
--): () => Promise<string[]> {
-+): (runtime?: { requireStore(): { getSettings(): MobileDirectSettings } }) => Promise<string[]> {
-   const sharedLookup = shareDefaultRouteLookup(lookup, now)
--  return async () => {
-+  const knownLocal = new Set<string>()
-+  return async (runtime) => {
-     const boundEndpoint = readBoundEndpoint()
--    return boundEndpoint ? listDirectEndpoints(boundEndpoint, sharedLookup).catch(() => []) : []
-+    if (!boundEndpoint) {
-+      return []
-+    }
-+    let fallbacks
-+    try {
-+      fallbacks = runtime?.requireStore().getSettings().mobileDirectFallbackAddresses
-+    } catch {
-+      // Headless runtimes without a settings store still advertise their interfaces.
-+    }
-+    return listDirectEndpoints(
-+      boundEndpoint,
-+      sharedLookup,
-+      fallbacks ?? [],
-+      runtime ? knownLocal : new Set()
-+    ).catch(() => [])
-   }
- }
- 
-@@ -51,7 +72,9 @@ function shareDefaultRouteLookup(
- 
- async function listDirectEndpoints(
-   boundEndpoint: string,
--  lookup: DefaultRouteInterfaceLookup
-+  lookup: DefaultRouteInterfaceLookup,
-+  fallbacks: readonly string[],
-+  knownLocal: Set<string>
- ): Promise<string[]> {
-   const boundHost = new URL(boundEndpoint).hostname.replace(/^\[|\]$/g, '')
-   const pinned = pinnedListenerAddress(boundHost)
-@@ -60,12 +83,38 @@ async function listDirectEndpoints(
-   }
-   // Bridges stay listed (ranked last): the list says which addresses are still this host's, not which to pair.
-   const interfaces = await getPairingNetworkInterfaces(boundHost, lookup)
--  const endpoints: string[] = []
--  for (const { address } of interfaces.slice(0, MAX_DIRECT_ENDPOINTS)) {
-+  const live = new Set<string>()
-+  const bridges = new Set<string>()
-+  for (const { address, name, hasDefaultRoute } of interfaces) {
-     const resolved = resolveAdvertisedPairingEndpoint(boundEndpoint, address)
-     if (resolved.ok) {
--      endpoints.push(resolved.endpoint)
-+      const group = isVirtualBridgeInterface(name, hasDefaultRoute) ? bridges : live
-+      group.add(resolved.endpoint)
-+    }
-+  }
-+  const configured = new Set<string>()
-+  for (const raw of normalizeMobilePairingCustomAddresses(fallbacks)) {
-+    const address = directFallbackAddress(raw)
-+    if (!address) {
-+      continue
-+    }
-+    const resolved = resolveAdvertisedPairingEndpoint(boundEndpoint, address)
-+    if (resolved.ok) {
-+      configured.add(resolved.endpoint)
-+    }
-+  }
-+  // Phones stop looking while their saved address is advertised. Never resurrect a departed NIC.
-+  for (const old of knownLocal) {
-+    if (!configured.has(old)) {
-+      knownLocal.delete(old)
-+    }
-+  }
-+  for (const endpoint of configured) {
-+    if (live.has(endpoint) || bridges.has(endpoint)) {
-+      knownLocal.add(endpoint)
-+    } else if (!knownLocal.has(endpoint)) {
-+      live.add(endpoint)
-     }
-   }
--  return endpoints
-+  return [...new Set([...live, ...bridges])].slice(0, MAX_DIRECT_ENDPOINTS)
- }
-diff --git a/src/main/runtime/rpc/server/runtime-rpc-device-dispatch.ts b/src/main/runtime/rpc/server/runtime-rpc-device-dispatch.ts
-index 382dbe61804e4e57853545f7b15c5afeef30a963..7da52d3d727fecf701011ed0e1fd43c6ffa79a43 100644
---- a/src/main/runtime/rpc/server/runtime-rpc-device-dispatch.ts
-+++ b/src/main/runtime/rpc/server/runtime-rpc-device-dispatch.ts
-@@ -98,7 +98,7 @@ export class RuntimeRpcDeviceDispatch extends RuntimeRpcBotShareDevices {
-           : undefined,
-       pairingDirectEndpoints:
-         authenticatedSocket && device.scope === 'mobile'
--          ? this.readPairingDirectEndpoints
-+          ? () => this.readPairingDirectEndpoints(device.parentDeviceId ? undefined : this.runtime)
-           : undefined,
-       mobileRelayHosts: this.mobileRelayHostCatalog ?? undefined,
-       // Only an authenticated desktop socket can say which installation it is.
 diff --git a/src/main/runtime/rpc/server/runtime-rpc-mobile-paired-desktop-methods.ts b/src/main/runtime/rpc/server/runtime-rpc-mobile-paired-desktop-methods.ts
 index 3c547f2f0c74661390ac233204bf1143a35e6dfe..461a2979fb5f075e560394d97b93b9c5f39b321c 100644
 --- a/src/main/runtime/rpc/server/runtime-rpc-mobile-paired-desktop-methods.ts
@@ -10153,43 +9939,6 @@ index 1cb6cd2eafa3092179d4d67f716af49418bd7c66..cd227c12417002027c403b62374a45c9
    searchSessions: (request: AiVaultSearchRequest, executionHostScope?: ExecutionHostScope) =>
      searchClient(executionHostScope).searchSessions(request),
    searchStatus: (executionHostScope?: ExecutionHostId) =>
-diff --git a/src/preload/api/mobile/mobile-api.ts b/src/preload/api/mobile/mobile-api.ts
-index c20214eb343ca63ca7ac1c6b65c488903128ae2a..bc45b524e91f8f92de470ae6688d594109b6c99a 100644
---- a/src/preload/api/mobile/mobile-api.ts
-+++ b/src/preload/api/mobile/mobile-api.ts
-@@ -76,10 +76,12 @@ export type MobileApi = {
-       name: string
-       pairedAt: number
-       lastSeenAt: number
-+      connectionRoute?: 'lan' | 'pending' | 'relay'
-       usesLegacyEncryption?: boolean
-       olderPairingMethod?: true
-     }[]
-   }>
-+  enablePhoneRelay: (deviceId: string) => Promise<boolean>
-   revokeDevice: (args: {
-     deviceId: string
-   }) => Promise<{ revoked: boolean; alreadyRevoked?: boolean }>
-diff --git a/src/preload/api/mobile/mobile-bridge.ts b/src/preload/api/mobile/mobile-bridge.ts
-index 6f7bd5ded55e921d3dbb24a8d8643638bb37a412..4b9782a40c8bfcb724c3e3e288abf7ee59fe060a 100644
---- a/src/preload/api/mobile/mobile-bridge.ts
-+++ b/src/preload/api/mobile/mobile-bridge.ts
-@@ -65,11 +65,15 @@ export const mobileApi = {
-       name: string
-       pairedAt: number
-       lastSeenAt: number
-+      connectionRoute?: 'lan' | 'pending' | 'relay'
-       usesLegacyEncryption?: boolean
-       olderPairingMethod?: true
-     }[]
-   }> => ipcRenderer.invoke('mobile:listDevices'),
- 
-+  enablePhoneRelay: (deviceId: string): Promise<boolean> =>
-+    ipcRenderer.invoke('mobile:enablePhoneRelay', { deviceId }),
-+
-   revokeDevice: (args: { deviceId: string }): Promise<{ revoked: boolean }> =>
-     ipcRenderer.invoke('mobile:revokeDevice', args),
- 
 diff --git a/src/renderer/src/app-shell/AppWorkspaceShell.tsx b/src/renderer/src/app-shell/AppWorkspaceShell.tsx
 index 159fd66bfa696826b63cbd1945d833ef901fc03a..ddee64f662a2d3c1c1bebc59b49a8a29848bce0e 100644
 --- a/src/renderer/src/app-shell/AppWorkspaceShell.tsx
@@ -11667,38 +11416,6 @@ index 76e39c4acd0e1d8ea63b68fb6173c8554e32c6a8..b71dbfd2a39c3b04f97b88e19d7bc2fb
 -  }
 -}
 +export * from '../../../../../../shared/file-preview/ipynb-parse'
-diff --git a/src/renderer/src/components/mobile/MobileHeroPairedDevices.tsx b/src/renderer/src/components/mobile/MobileHeroPairedDevices.tsx
-index d42d39778cd58d1dcd1fd22e6eb443e3ed188772..ef6f77ef9863d472859ae16109203918f6e431e2 100644
---- a/src/renderer/src/components/mobile/MobileHeroPairedDevices.tsx
-+++ b/src/renderer/src/components/mobile/MobileHeroPairedDevices.tsx
-@@ -1,6 +1,7 @@
- import { Smartphone, Trash2 } from 'lucide-react'
- import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
- import type { PairedMobileDevice } from './paired-mobile-devices'
-+import { PhoneRoute } from './PhoneRoute'
- 
- type HeroPairedProps = {
-   devices: readonly PairedMobileDevice[]
-@@ -45,6 +46,7 @@ export function HeroPaired({
-               </div>
-               <div className="mp-paired-main">
-                 <div className="mp-paired-name">{device.name}</div>
-+                <PhoneRoute device={device} />
-                 <div className="mp-paired-meta">
-                   {t('auto.components.mobile.MobileHero.94829abdb1', 'Paired')}{' '}
-                   {new Date(device.pairedAt).toLocaleDateString(intlLocale)}
-diff --git a/src/renderer/src/components/mobile/paired-mobile-devices.ts b/src/renderer/src/components/mobile/paired-mobile-devices.ts
-index 89128672c8437a8d15c554b322279b0278c8bcb3..9a38aa97e86cb954412400001653011599cdfd2c 100644
---- a/src/renderer/src/components/mobile/paired-mobile-devices.ts
-+++ b/src/renderer/src/components/mobile/paired-mobile-devices.ts
-@@ -5,6 +5,7 @@ export type PairedMobileDevice = {
-   name: string
-   pairedAt: number
-   lastSeenAt: number
-+  connectionRoute?: 'lan' | 'pending' | 'relay'
-   // The device's last sign-in used the older E2EE framing.
-   usesLegacyEncryption?: boolean
-   // Paired by an app from before single-use pairing codes.
 diff --git a/src/renderer/src/components/native-chat/appearance/NativeChatSettingsButton.tsx b/src/renderer/src/components/native-chat/appearance/NativeChatSettingsButton.tsx
 index e4cd302b3e9e308bf293d4a70a14e1fabeb39f09..7efbfdb5186283348c248999523497ce80971fca 100644
 --- a/src/renderer/src/components/native-chat/appearance/NativeChatSettingsButton.tsx
@@ -12988,46 +12705,6 @@ index f3c2f346912ad81a46c7804e7df15fc864f8d6d3..39f84725eeef9a58e5fe38643c44df22
      matches(getAccountsAntigravitySearchEntries()) ? (
        <AntigravityAccountsSection
          key={`antigravity:${accountOwnerKey}:${accountRuntime.runtime}:${accountRuntime.wslDistro ?? ''}`}
-diff --git a/src/renderer/src/components/settings/mobile/MobilePane.tsx b/src/renderer/src/components/settings/mobile/MobilePane.tsx
-index 69240d32d67de4621d1303ce14a864a79a34108a..bf6a2b7df7e56d8791093aec28651bfe58413ec8 100644
---- a/src/renderer/src/components/settings/mobile/MobilePane.tsx
-+++ b/src/renderer/src/components/settings/mobile/MobilePane.tsx
-@@ -13,6 +13,7 @@ import { MachineNameField } from '../../machine-identity/MachineNameField'
- import { MobilePairingQrSection } from './pairing/MobilePairingQrSection'
- import { MobilePairedDevicesSection } from './pairing/MobilePairedDevicesSection'
- import { MobileAutoRestoreFitSection } from './MobileAutoRestoreFitSection'
-+import { MobileDirectAddresses } from './MobileDirectAddresses'
- import { MobilePairingConnectionOptions } from '../../mobile/pairing/MobilePairingConnectionOptions'
- import { MobilePairingSetupSection } from './pairing/MobilePairingSetupSection'
- import { MobileRelayMintFailureNotice } from '../../mobile/mobile-relay-mint-failure-notice'
-@@ -402,6 +403,7 @@ export function MobilePane(): React.JSX.Element {
-           onClearCodeCopiedTimer={clearCodeCopiedResetTimer}
-         />
- 
-+        <MobileDirectAddresses />
-         <WindowsFirewallNotice
-           pairingReady={pairingUrl != null}
-           address={selectedAddress}
-diff --git a/src/renderer/src/components/settings/mobile/pairing/MobilePairedDevicesSection.tsx b/src/renderer/src/components/settings/mobile/pairing/MobilePairedDevicesSection.tsx
-index dedaa094ab10a5d41bc78a5a8c133406c8d0f171..af206b8528146f7c5ac0547ce6556eac2819b33e 100644
---- a/src/renderer/src/components/settings/mobile/pairing/MobilePairedDevicesSection.tsx
-+++ b/src/renderer/src/components/settings/mobile/pairing/MobilePairedDevicesSection.tsx
-@@ -3,6 +3,7 @@ import { Button } from '../../../ui/button'
- import { useIntlLocale, useTranslate } from '@/i18n/use-translate'
- import type { PairedMobileDevice } from '../../../mobile/paired-mobile-devices'
- import { LegacyEncryptionNotice } from '../../legacy-encryption-notice'
-+import { PhoneRoute } from '../../../mobile/PhoneRoute'
- 
- type MobilePairedDevicesSectionProps = {
-   devices: readonly PairedMobileDevice[]
-@@ -40,6 +41,7 @@ export function MobilePairedDevicesSection({
-             >
-               <div>
-                 <div className="text-sm font-medium">{device.name}</div>
-+                <PhoneRoute device={device} />
-                 <div className="text-muted-foreground text-xs">
-                   {t('auto.components.settings.MobilePane.254a6d09e4', 'Paired')}
-                   {new Date(device.pairedAt).toLocaleDateString(intlLocale)}
 diff --git a/src/renderer/src/components/sidebar/SidebarBotsSplit.tsx b/src/renderer/src/components/sidebar/SidebarBotsSplit.tsx
 index 71b397996e2e262234082df96d1908e4dd5b2e07..d1b5fb23e9aad8dbdff4997699471f5d6486f428 100644
 --- a/src/renderer/src/components/sidebar/SidebarBotsSplit.tsx
@@ -13957,37 +13634,20 @@ index ce08dab04aa543be8431c86add7e3788d8f1dc8f..0c80b5446fa5945d8dd8028e65bdeb32
          "thenSlashCommand": "Anmelden und dann {{slashCommand}} eingeben.",
          "signsInAgy": "Meldet agy im Browser mit Google an"
 diff --git a/src/renderer/src/i18n/locales/en.json b/src/renderer/src/i18n/locales/en.json
-index 8a106e20bc138ab9d27d1570c326e0fdf352d9d3..c6ae3f04a55027bcd7575a2de75f7238343ecf5b 100644
+index 8a106e20bc138ab9d27d1570c326e0fdf352d9d3..fd426b20d13fa97d882929be647b02cabd301db9 100644
 --- a/src/renderer/src/i18n/locales/en.json
 +++ b/src/renderer/src/i18n/locales/en.json
-@@ -1,4 +1,26 @@
+@@ -1,4 +1,9 @@
  {
 +  "skydive": {
 +    "title": "Skydive",
 +    "task": "Enter a task for this PC",
 +    "disable": "Disable helper"
 +  },
-+  "mobileRouting": {
-+    "unavailable": "Check your Orca sign-in and Relay status, then retry.",
-+    "auto": "LAN preferred · Orca Relay enabled",
-+    "pending": "Waiting for Relay setup. Open Orca on this phone on the same LAN.",
-+    "confirm": "Allow this phone to connect outside the LAN through Orca Relay?",
-+    "allow": "Allow",
-+    "cancel": "Cancel",
-+    "lan": "LAN only",
-+    "enable": "Enable Relay fallback",
-+    "saved": "Backup addresses saved",
-+    "failed": "Could not save backup addresses",
-+    "title": "Backup direct addresses",
-+    "detail": "Orca checks this computer’s network addresses automatically. Add trusted IP addresses or hostnames for paired phones to try when the address changes. Use one per line, with an optional port.",
-+    "invalid": "Enter up to 50 IP addresses or hostnames without paths, credentials or URLs.",
-+    "port": "Without a port, Orca uses the current desktop port. Clear and save to remove all backups.",
-+    "save": "Save"
-+  },
    "queueBatch": {
      "changed": "The queue changed. Check the latest messages and try again.",
      "stopping": "Wait for the agent to stop before sending the queue.",
-@@ -93,6 +115,9 @@
+@@ -93,6 +98,9 @@
      "botsSplit": {
        "resize": "Resize bots and projects"
      },
@@ -13997,7 +13657,7 @@ index 8a106e20bc138ab9d27d1570c326e0fdf352d9d3..c6ae3f04a55027bcd7575a2de75f7238
      "projectsSection": {
        "collapse": "Collapse {{title}}",
        "expand": "Expand {{title}}"
-@@ -23237,7 +23262,44 @@
+@@ -23237,7 +23245,44 @@
          "folderUnavailable": "This computer can't open the folder {{value0}}",
          "orcaBrowserFailed": "Couldn't open {{value0}} in the Orca Browser"
        },
@@ -14042,7 +13702,7 @@ index 8a106e20bc138ab9d27d1570c326e0fdf352d9d3..c6ae3f04a55027bcd7575a2de75f7238
          "label": "Context {{used}} of {{window}} tokens, {{percent}}% used",
          "percentLabel": "Context {{percent}}% used",
          "title": "Context",
-@@ -24099,7 +24161,6 @@
+@@ -24099,7 +24144,6 @@
          "opensAntigravitySettings": "Opens Settings → Accounts → Antigravity",
          "signIn": "Sign in",
          "signsInClaudeAccount": "Signs in this Claude account",
@@ -14147,37 +13807,20 @@ index cd692c71ee6c4b30bc7127c922d8f688c379f2af..3fc6ea683a939ee46bc5e32ffddc06a7
          "thenSlashCommand": "登入後，輸入 {{slashCommand}}。",
          "signsInAgy": "在你的瀏覽器中以 Google 登入 agy"
 diff --git a/src/renderer/src/i18n/locales/zh.json b/src/renderer/src/i18n/locales/zh.json
-index 3f27dbe82de4eb4f7813921b455a3000cb75637f..ae22f352c66449482878648ffb4f1269c92e45d3 100644
+index 3f27dbe82de4eb4f7813921b455a3000cb75637f..2fac2bd3480830e5826a86eaf4c8945d2e118a21 100644
 --- a/src/renderer/src/i18n/locales/zh.json
 +++ b/src/renderer/src/i18n/locales/zh.json
-@@ -1,4 +1,26 @@
+@@ -1,4 +1,9 @@
  {
 +  "skydive": {
 +    "title": "Skydive",
 +    "task": "输入希望电脑执行的操作",
 +    "disable": "关闭助手"
 +  },
-+  "mobileRouting": {
-+    "saved": "已保存备用地址",
-+    "failed": "备用地址保存失败",
-+    "title": "备用直连地址",
-+    "detail": "优先尝试这台电脑当前的局域网地址。换网后，已配对的手机还可以尝试下方的备用 IP 或域名。每行填写一个可信地址，可带端口。",
-+    "invalid": "最多填写 50 个 IP 或域名，不要包含协议、路径或登录信息。",
-+    "port": "留空使用自动发现。省略端口时沿用电脑当前端口。",
-+    "save": "保存",
-+    "unavailable": "请检查 Orca 登录和 Relay 状态后重试",
-+    "auto": "局域网优先 · 已绑定 Orca Relay",
-+    "pending": "等待开通 Relay，请在同一局域网打开手机 Orca",
-+    "confirm": "允许这台设备通过 Orca Relay 跨网连接电脑吗？",
-+    "allow": "允许",
-+    "cancel": "取消",
-+    "lan": "仅局域网",
-+    "enable": "开启 Relay 兜底"
-+  },
    "agentLaunch": {
      "connectSsh": "连接到此工作区的 SSH 主机，然后重试",
      "sshUnavailable": "此 SSH 主机无法启动终端会话。请在工作区中打开终端，并在那里启动智能体",
-@@ -21208,7 +21230,44 @@
+@@ -21208,7 +21213,44 @@
          "unresolved": "无法在此工作区中解析 {{value0}}",
          "folderUnavailable": "这台计算机无法打开文件夹 {{value0}}"
        },
@@ -14222,7 +13865,7 @@ index 3f27dbe82de4eb4f7813921b455a3000cb75637f..ae22f352c66449482878648ffb4f1269
          "label": "上下文 {{used}}/{{window}} token，已用 {{percent}}%",
          "title": "上下文",
          "estimated": "根据上一次响应的估算值",
-@@ -22090,7 +22149,6 @@
+@@ -22090,7 +22132,6 @@
          "opensAntigravitySettings": "打开设置 → 账户 → Antigravity",
          "signIn": "登录",
          "signsInClaudeAccount": "登录此 Claude 账户",
@@ -14230,7 +13873,7 @@ index 3f27dbe82de4eb4f7813921b455a3000cb75637f..ae22f352c66449482878648ffb4f1269
          "runsCommand": "在终端中运行 {{command}}",
          "thenSlashCommand": "请先登录，然后输入 {{slashCommand}}",
          "signsInAgy": "在浏览器中使用 Google 登录 agy"
-@@ -24402,6 +24460,9 @@
+@@ -24402,6 +24443,9 @@
      "botsSplit": {
        "resize": "调整 bots 和项目区域的大小"
      },
@@ -14290,18 +13933,6 @@ index 20ef53e349efd34dd79682121b32435268f1a0b9..dafb2d45e87e6f68582adcb50abb2d7d
    // Why: note persistence is cosmetic and should not delay the visible workspace handoff.
    if (request.note) {
      try {
-diff --git a/src/renderer/src/web/preload-api/host-capabilities/web-mobile-api.ts b/src/renderer/src/web/preload-api/host-capabilities/web-mobile-api.ts
-index e37443de895a3832614e95169c7ce137d25a861a..8ece563e79065584873148b5ef2e3889f6a6bebf 100644
---- a/src/renderer/src/web/preload-api/host-capabilities/web-mobile-api.ts
-+++ b/src/renderer/src/web/preload-api/host-capabilities/web-mobile-api.ts
-@@ -11,6 +11,7 @@ export function createWebMobileApi(): Partial<PreloadApi> {
-       openWindowsNetworkSettings: () => Promise.resolve(false),
-       getRuntimePairingUrl: () => Promise.resolve({ available: false }),
-       listDevices: () => Promise.resolve({ devices: [] }),
-+      enablePhoneRelay: () => Promise.resolve(false),
-       revokeDevice: () => Promise.resolve({ revoked: false }),
-       listRuntimeAccessGrants: () => Promise.resolve({ grants: [] }),
-       revokeRuntimeAccess: () => Promise.resolve({ revoked: false }),
 diff --git a/src/shared/agent-launch/catalog/tui-agent-selection.ts b/src/shared/agent-launch/catalog/tui-agent-selection.ts
 index 7539049fff00c81ca459bed9f8a6c6efeed7ae66..1ae84475023448e4c79e30e395e1881ab2647cad 100644
 --- a/src/shared/agent-launch/catalog/tui-agent-selection.ts
@@ -14983,22 +14614,6 @@ index 24379e468935bcb05cf54c922e6fa11ac7b60e6a..f802a1167d88566b713ae6bbd6ecfeea
    'aiVault.prepareSessionHandoff': AiVaultPrepareSessionHandoffParams,
    'aiVault.prepareSessionHandoffPrompt': AiVaultPrepareSessionHandoffPromptParams,
    'aiVault.prepareSessionResume': AiVaultPrepareSessionResumeParams,
-diff --git a/src/shared/settings/global-settings-base.ts b/src/shared/settings/global-settings-base.ts
-index 6e0820e858c6b7462485a76ebb86098e4d78c0d6..1648ed4ebd18da0df3452bc5e3aa2a7b08995ed5 100644
---- a/src/shared/settings/global-settings-base.ts
-+++ b/src/shared/settings/global-settings-base.ts
-@@ -59,8 +59,11 @@ type DesktopWindowSettings = {
-   linuxTilingWindowMode?: boolean
- }
- 
-+import type { MobileDirectSettings } from '../remote-runtime/pairing/mobile-direct-fallback'
-+
- /** Settings groups owned by their feature modules and composed into GlobalSettings. */
- export type GlobalSettingsBase = AntigravityChatAuthSettings &
-+  MobileDirectSettings &
-   UncHostGlobalSettings &
-   TerminalDividerSettings &
-   GeminiUsageSettings &
 diff --git a/src/shared/shell/launch/agents/powershell-agent-wrappers.ts b/src/shared/shell/launch/agents/powershell-agent-wrappers.ts
 index 1b0fafce51c592fe0dddb69e07eba3ffad6d1e6a..81825f43a0ffd213dbb95d35bff9b3f7b5689e26 100644
 --- a/src/shared/shell/launch/agents/powershell-agent-wrappers.ts

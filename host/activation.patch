@@ -519,30 +519,6 @@ index d5bbe8d1fbbeb344fa83ab636a3ac8156dfc1371..f286675ee9ea93a41ffced01349ce374
    await mobileCodexReader(context)
    if (action.kind === 'createChat' || action.kind === 'createProjectlessChat') {
      const { mobileCodexImages } = await import('./local-codex-images')
-diff --git a/src/main/runtime/rpc/server/pairing/delegated-phone-server-offers.test.ts b/src/main/runtime/rpc/server/pairing/delegated-phone-server-offers.test.ts
-index 9a798b0d242947cc99c49ee4c8a71cce1c429677..14c28de660913c8ef300195e08a98f248abe5118 100644
---- a/src/main/runtime/rpc/server/pairing/delegated-phone-server-offers.test.ts
-+++ b/src/main/runtime/rpc/server/pairing/delegated-phone-server-offers.test.ts
-@@ -24,8 +24,9 @@ describe('a relayed phone minting its own server pairing', () => {
-     vi.setSystemTime(NOW)
-     const userDataPath = mkdtempSync(join(tmpdir(), 'orca-delegated-phone-offer-'))
-     // Unpinned and loopback, as the desktop app's own server is until LAN pairing widens it.
-+    const runtime = new OrcaRuntimeService()
-     const server = new OrcaRuntimeRpcServer({
--      runtime: new OrcaRuntimeService(),
-+      runtime,
-       userDataPath,
-       enableWebSocket: true,
-       wsPort: 0
-@@ -107,6 +108,8 @@ describe('a relayed phone minting its own server pairing', () => {
-       expect(registry.listDevices().filter((device) => device.scope === 'mobile')).toEqual([])
-     } finally {
-       await server.stop()
-+      // The Vitest profile cannot be removed on Windows while the pairing receipts are open.
-+      runtime.getExistingOrchestrationDbForReceipts()?.close()
-       rmSync(userDataPath, { recursive: true, force: true })
-     }
-   })
 diff --git a/src/preload/api/ai-vault/ai-vault-bridge.ts b/src/preload/api/ai-vault/ai-vault-bridge.ts
 index cd227c12417002027c403b62374a45c9ce837509..9be499f7fa13642ab6f7fe092c2d9e6057d64d71 100644
 --- a/src/preload/api/ai-vault/ai-vault-bridge.ts

@@ -36,7 +36,7 @@ bun check -p provider/tsconfig.check.json --threads 2 --no-pretty --all
 ```powershell
 $env:ORCA_BACKGROUND_LAUNCH='1'
 $files = git ls-files -- 'src/main/ai-vault/local-codex-*.test.ts' 'src/shared/ai-vault/local-codex-*.test.ts' 'src/main/runtime/rpc/methods/history/local-codex-mobile.test.ts' 'src/renderer/src/components/activity/threads/local-codex-activity.test.ts'
-$files += @('src/main/ai-vault/skydive-channel.test.ts', 'src/main/runtime/rpc/server/pairing/network/mobile-direct-routing.test.ts', 'src/main/runtime/rpc/server/pairing/delegated-phone-server-offers.test.ts')
+$files += 'src/main/ai-vault/skydive-channel.test.ts'
 node node_modules/vitest/vitest.mjs run --config config/vitest.config.ts $files --maxWorkers=2
 Push-Location mobile
 node ../node_modules/vitest/vitest.mjs run src/agent-history/use-mobile-codex-draft-scope.test.ts --maxWorkers=1
