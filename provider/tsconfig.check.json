@@ -1,0 +1,15 @@
+{
+  "extends": "../workspace/orca/config/tsconfig.node.json",
+  "include": ["desktop.ts", "../workspace/orca/src/types/**/*.d.ts"],
+  "compilerOptions": {
+    "noEmit": true,
+    "composite": false,
+    "incremental": false,
+    "rootDir": "..",
+    "types": ["node", "electron-vite/node"],
+    "typeRoots": [
+      "../workspace/orca/node_modules/@types",
+      "../workspace/orca/node_modules"
+    ]
+  }
+}

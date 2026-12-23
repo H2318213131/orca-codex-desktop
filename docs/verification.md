@@ -26,7 +26,10 @@ node tools/prepare.mjs
 pwsh -File tools/build-host.ps1
 node tools/verify.mjs
 node workspace/orca/node_modules/typescript/bin/tsc -p plugin --noEmit
+bun check -p provider/tsconfig.check.json --threads 2 --no-pretty --all
 ```
+
+最后一条使用宿主指定的 Bun，检查独立 Worker 编译前引用的 Desktop 接口。这个入口位于面板和宿主两套常规类型检查范围之外。单独的检查配置不会改变打包器的编译选项。
 
 类型检查前需运行上面的 `plugin types`。可用同一份构建的 CLI 替代全局命令，例如 `node workspace/orca/out/cli/index.js plugin check plugin --json`。在具备对应依赖的 Windows 机器上，可在 `workspace/orca` 内执行下列定向检查。仓库内已有的测试沙盒会创建临时项目，不使用业务会话。
 

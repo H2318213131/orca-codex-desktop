@@ -214,7 +214,7 @@ export function desktop(verifier: string, configuredHome = "") {
         limit: 40,
       });
       if (!Array.isArray(history.data)) throw Error("offline");
-      const messages = [];
+      const messages: Array<{ user: boolean; text: string }> = [];
       let remaining = 7800;
       for (const { item } of history.data) {
         if (remaining <= 0 || messages.length >= 16) break;
