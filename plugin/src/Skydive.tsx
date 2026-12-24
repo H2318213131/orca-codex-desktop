@@ -50,7 +50,6 @@ const labels: Record<string, string> = {
   disconnected: "助手未连接。",
   declined: "已取消 Windows 授权，助手未连接。",
   disabled: "助手已关闭。",
-  native: "增强模式请使用 Codex 项目标题栏的 Skydive 按钮管理助手。",
   closed: "浮窗未打开。",
   collapsed: "浮窗已折叠。",
   listening: "麦克风正在聆听，请先静音。",
@@ -70,7 +69,7 @@ const labels: Record<string, string> = {
   stale: "浮窗状态已变化，请刷新状态。",
   invalid: "请检查任务内容，最多输入 4000 个字符。",
   unavailable: "助手暂时不可用，请核对电脑上的 Skydive 再刷新状态。",
-  unsupported: "此功能需要 Windows 和支持 Skydive 的 Codex Desktop。",
+  unsupported: "无法验证此 Orca 工作进程或 Skydive。请检查签名安装版和当前应用版本。Codex 聊天仍可单独使用。",
   unconfirmed: "操作结果不确定，请先在电脑上核对，勿重复操作。",
 };
 
@@ -168,7 +167,7 @@ export function Skydive() {
           返回会话
         </Button>
       </Row>
-      {status === "native" || status === "unsupported" ? (
+      {status === "unsupported" ? (
         <Text>{labels[status]}</Text>
       ) : (
         <Stack gap="sm">

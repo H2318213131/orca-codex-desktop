@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { skydiveRequests } from "./skydive.mjs";
+import { connectionController } from "./connection.mjs";
 
 async function provider(home) {
   if (process.platform !== "win32") throw Error("unsupported");
@@ -10,8 +11,12 @@ async function provider(home) {
   );
 }
 
-export function register(orca, create, helper) {
+export function register(orca, create, helper, startup) {
   const sky = skydiveRequests(orca, helper);
+  const link = startup?.(orca, async () => {
+    const value = await orca.settings.get("codexHome");
+    return (await create(typeof value === "string" ? value.trim() : "")).diagnose();
+  });
   let service;
   let currentHome;
   let projects = new Map();
@@ -20,6 +25,7 @@ export function register(orca, create, helper) {
   let closed = false;
   let epoch = 0;
   const change = orca.settings.onDidChange?.(({ key }) => {
+    if (key === "autoStartCodex" || key === "codexHome") link?.changed(key);
     if (key === "allowSend" || key === "codexHome") epoch++;
     if (key === "codexHome") {
       projects.clear();
@@ -30,6 +36,7 @@ export function register(orca, create, helper) {
   orca.panels.handle("desktop", async (action, { signal } = {}) => {
     if (action?.kind === "skydive") return sky.request(action, signal);
     if (closed || busy || signal?.aborted) return { error: "busy" };
+    if (action?.kind === "connect" && Object.keys(action).length !== 1) return { error: "invalid" };
     busy = true;
     const write = action?.kind === "send" || action?.kind === "create";
     const issued = epoch;
@@ -47,8 +54,12 @@ export function register(orca, create, helper) {
         currentHome = requestedHome;
       }
       service ??= await create(requestedHome);
-      if (action?.kind === "diagnose") return { diagnostic: await service.diagnose() };
-      if (action?.kind === "list") {
+      if (action?.kind === "diagnose")
+        return { diagnostic: await (link?.check() ?? service.diagnose()) };
+      if (action?.kind === "list" || action?.kind === "connect") {
+        const state = await (action.kind === "connect" ? link?.check("connect") : link?.pending());
+        if (closed || signal?.aborted || issued !== epoch) return { error: "cancelled" };
+        if (state && state !== "ready") return { diagnostic: state };
         const result = await service.catalog(await orca.settings.get("recentRange"));
         if (closed || signal?.aborted || issued !== epoch) return { error: "cancelled" };
         projects = new Map(result.projects.map((p) => [p.id, p]));
@@ -80,9 +91,13 @@ export function register(orca, create, helper) {
       if (action.kind === "create" && target === undefined) return { error: "stale" };
       const allowed = async () => {
         const home = await orca.settings.get("codexHome");
-        return (typeof home === "string" ? home.trim() : "") === requestedHome &&
+        return (
+          (typeof home === "string" ? home.trim() : "") === requestedHome &&
           (await orca.settings.get("allowSend")) === true &&
-          !closed && !signal?.aborted && epoch === issued;
+          !closed &&
+          !signal?.aborted &&
+          epoch === issued
+        );
       };
       if (!(await allowed())) return { error: "cancelled" };
       dispatched = true;
@@ -92,20 +107,26 @@ export function register(orca, create, helper) {
           : await service.send(action.id, action.text, allowed);
       if (["busy", "stale", "invalid", "offline", "unavailable"].includes(result.status))
         return { error: result.status };
-      if (result.status !== "ok" || !result.id)
-        return { error: "unconfirmed" };
+      if (result.status !== "ok" || !result.id) return { error: "unconfirmed" };
       if (!closed && issued === epoch) threads.add(result.id);
       return { id: result.id };
     } catch (error) {
+      if (closed || signal?.aborted) return { error: "cancelled" };
       if (!dispatched && ["badHome", "unsupported"].includes(error?.message))
         return { error: error.message };
+      if (link && !dispatched && ["list", "connect"].includes(action?.kind)) {
+        const diagnostic = await link.check().catch(() => "unverified");
+        return { diagnostic: diagnostic === "ready" ? "incompatible" : diagnostic };
+      }
       return { error: dispatched ? "unconfirmed" : "offline" };
     } finally {
       busy = false;
     }
   });
+  if (link) void link.check("startup").catch(() => {});
   return () => {
     closed = true;
+    link?.dispose();
     if (typeof change === "function") change();
     else change?.dispose?.();
     sky.dispose();
@@ -116,7 +137,7 @@ export function register(orca, create, helper) {
 
 let stop;
 export default function activate(orca) {
-  stop = register(orca, provider);
+  stop = register(orca, provider, undefined, connectionController);
 }
 export function deactivate() {
   stop?.();

@@ -54,7 +54,7 @@ const conversation: Page = {
 // during its first mock settings read. No request reaches a desktop app or helper.
 function preview(seed: () => void) {
   return {
-    requests: { desktop: { error: "offline" } },
+    requests: { desktop: directory },
     results: {
       "settings.get": () => {
         seed();
@@ -65,7 +65,7 @@ function preview(seed: () => void) {
 }
 
 export default defineCheck({
-  welcome: {},
+  welcome: { requests: { desktop: { diagnostic: "normal" } } },
   catalog: preview(() => set(catalog, directory)),
   chat: preview(() => {
     set(catalog, directory);

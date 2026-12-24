@@ -3,12 +3,24 @@
   "execution": "trusted-worker",
   "id": "codex-desktop-bridge",
   "name": "Codex Desktop",
-  "description": "在 Orca 里继续本机 Codex Desktop 的项目对话和普通聊天。支持置顶、侧聊和用量查看。面板默认只读，Skydive 单独授权。",
-  "version": "0.3.0",
+  "description": "在 Orca 中查看和继续本机 Codex 会话。启用时检查连接，默认仅在 Codex 未运行时启动本机调试。发送和 Skydive 单独授权。",
+  "version": "0.4.0",
   "engines": { "orca": ">=1.4.295" },
   "pluginApi": 1,
   "main": "worker/main.mjs",
   "contributes": {
+    "commands": [
+      { "id": "codex.connect", "title": "启动并连接 Codex Desktop", "when": "global" }
+    ],
+    "statusBarItems": [
+      {
+        "id": "connection",
+        "text": "Codex · 检查中",
+        "icon": "bot",
+        "tooltip": "点击检查并连接本机 Codex Desktop",
+        "command": "codex.connect"
+      }
+    ],
     "panels": [
       {
         "id": "conversations",
@@ -20,9 +32,16 @@
     ],
     "settings": [
       {
+        "key": "autoStartCodex",
+        "title": "随 Orca 启动 Codex Desktop",
+        "description": "启用插件和打开 Orca 时检查连接。若官方应用未运行，使用 127.0.0.1:19643 启动本机调试。同一电脑上的其他进程也可能访问该端口，请只在可信电脑启用。已有窗口不会被关闭。",
+        "type": "boolean",
+        "default": true
+      },
+      {
         "key": "codexHome",
         "title": "Codex 数据目录（可选）",
-        "description": "默认使用当前用户的 .codex。仅在自定义 CODEX_HOME 时填写本机绝对路径，留空可恢复默认。不要填写程序安装目录。增强宿主以启动时的 CODEX_HOME 为准。",
+        "description": "默认使用当前用户的 .codex。仅在自定义 CODEX_HOME 时填写本机绝对路径，留空可恢复默认。不要填写程序安装目录。",
         "type": "string",
         "default": ""
       },
@@ -36,7 +55,7 @@
       {
         "key": "allowSkydive",
         "title": "允许连接本机 Skydive 助手",
-        "description": "仅限可信的 Windows 电脑。连接助手需确认 UAC。发送任务可共享屏幕并控制前台应用，消耗账号额度。增强宿主的个人直配手机可操作已连接的助手。关闭后撤销本次连接，已开始的任务请在 Skydive 中停止。",
+        "description": "仅限可信的 Windows 电脑。连接助手需确认 UAC。发送任务可共享屏幕并控制前台应用，消耗账号额度。关闭后撤销本次连接，已开始的任务请在 Skydive 中停止。",
         "type": "boolean",
         "default": false
       },
@@ -59,5 +78,5 @@
       }
     ]
   },
-  "capabilities": [{ "kind": "settings:own" }]
+  "capabilities": [{ "kind": "settings:own" }, { "kind": "notifications:show" }]
 }

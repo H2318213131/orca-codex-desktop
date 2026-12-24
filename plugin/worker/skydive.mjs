@@ -35,7 +35,6 @@ export function skydiveRequests(orca, create = createChannel) {
     if (Object.keys(action).length !== 2 || !validCommand(action.command)) return { error: "invalid" };
     try {
       if ((await orca.settings.get("allowSkydive")) !== true || !valid()) return { error: "readOnly" };
-      if (process.env.ORCA_CODEX_DESKTOP_ROOT) return { skydive: "native" };
       if (process.platform !== "win32" && create === createChannel) return { skydive: "unsupported" };
       if (!channel) {
         if (action.command.op !== "connect") return { skydive: "disconnected" };

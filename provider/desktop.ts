@@ -1,44 +1,30 @@
-// Built from the exact same source tree as the enhanced Orca host.
 import { homedir } from "node:os";
 import { join, isAbsolute, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { connect as connectSocket } from "node:net";
+import { acquireDesktopPeer, openPeer, type DesktopPeer } from "./bridge/connection.ts";
+import { appendDesktopSides, listSideChats } from "./bridge/sides.ts";
+import { localCodexRoot, unhandledCodexCommand } from "./bridge/files.ts";
+import { desktopCatalog } from "./bridge/catalog.ts";
 import {
-  acquireDesktopPeer,
-  openPeer,
-  type DesktopPeer,
-} from "../workspace/orca/src/main/ai-vault/local-codex-connection";
-import { appendDesktopSides } from "../workspace/orca/src/main/ai-vault/local-codex-pinned-sides";
-import { nativeActivity } from "../workspace/orca/src/main/ai-vault/local-codex-native-page";
-import type { LocalCodexThread } from "../workspace/orca/src/shared/ai-vault/contracts/local-codex-history";
-import { codexAgentTitle } from "../workspace/orca/src/shared/ai-vault/local-codex-active";
-import {
+  nativeActivity,
+  codexAgentTitle,
   recentCodexThreads,
   recentRanges,
   defaultRecentRange,
   recentRangeLabel,
-} from "../workspace/orca/src/shared/ai-vault/local-codex-recent";
-import { localCodexRoot } from "../workspace/orca/src/shared/ai-vault/local-codex-workspace-draft";
-import { desktopCatalog } from "../workspace/orca/src/main/ai-vault/local-codex-catalog";
-import {
   directory,
   uuid,
   verify,
   checkedThread,
-} from "../workspace/orca/src/main/ai-vault/local-codex-verified";
-import { manageProject } from "../workspace/orca/src/main/ai-vault/local-codex-projects";
-import { createDesktopSender } from "../workspace/orca/src/main/ai-vault/local-codex-send";
-import { forkDesktopChat } from "../workspace/orca/src/main/ai-vault/local-codex-side-chat";
-import { unhandledCodexCommand } from "../workspace/orca/src/shared/ai-vault/local-codex-commands";
-import {
-  createSkydiveChannel,
-  launchHelper,
-  openFromWorker,
-} from "../workspace/orca/src/main/ai-vault/skydive-channel";
+  type LocalCodexThread,
+} from "./bridge/threads.ts";
+import { sendToIdle, startChat } from "./bridge/send.ts";
+import { createSkydiveChannel, launchHelper, openFromWorker } from "./bridge/skydive.ts";
 
 export function skydive(script: string, verifier: string) {
   return createSkydiveChannel({
-    start: (session, valid) => launchHelper(script, "Worker", session, valid),
+    start: (session, valid) => launchHelper(script, session, valid),
     open: async (valid) => {
       const peer = await openPeer(verifier, port);
       try {
@@ -107,7 +93,7 @@ function metrics(value: unknown) {
 export function desktop(verifier: string, configuredHome = "") {
   const profile = process.env.ORCA_USER_DATA_PATH;
   if (process.platform !== "win32" || !profile || !isAbsolute(profile)) throw Error("unsupported");
-  const custom = process.env.ORCA_CODEX_DESKTOP_ROOT || configuredHome.trim();
+  const custom = configuredHome.trim();
   const path = localCodexRoot(custom || join(homedir(), ".codex"));
   if (!path || path.slice(2).includes(":")) throw Error("badHome");
   const home = resolve(path);
@@ -232,9 +218,7 @@ export function desktop(verifier: string, configuredHome = "") {
       }
       const sides =
         thread && !thread.attachedToThreadId && !thread.ephemeral && typeof thread.cwd === "string"
-          ? await forkDesktopChat(cfg, peer.call, { kind: "sideChats", id }, thread.cwd).catch(
-              () => null,
-            )
+          ? await listSideChats(home, peer.call, id, thread.cwd).catch(() => null)
           : null;
       const latest = await verify(home, id, peer.call);
       check(directory(latest.thread?.cwd) === directory(thread?.cwd));
@@ -245,7 +229,7 @@ export function desktop(verifier: string, configuredHome = "") {
         partial:
           !!history.partial || !!history.nextCursor || remaining <= 0 || messages.length >= 16,
         active: latest.status.type === "active",
-        sides: (sides?.sideChats ?? []).map((s) => ({ id: s.id, title: title(s.title) || "侧聊" })),
+        sides: (sides ?? []).map((s) => ({ id: s.id, title: title(s.title) || "侧聊" })),
       };
     } finally {
       peer.close();
@@ -259,21 +243,30 @@ export function desktop(verifier: string, configuredHome = "") {
       const { thread, status } = await verify(home, id, peer.call);
       const cwd = directory(thread?.cwd);
       if (!cwd || !["idle", "notLoaded"].includes(String(status.type))) return { status: "busy" };
-      const bound = createDesktopSender(home, cfg.receipts, writable(allowed), { cwd, startOnly: true });
-      const state = await bound(id, randomUUID(), text);
-      return { status: state === "started" ? "ok" : state, id };
+      const result = await sendToIdle(
+        { ...cfg, connect: writable(allowed) },
+        id,
+        randomUUID(),
+        text,
+        cwd,
+      );
+      return { status: result.status, id: result.threadId };
     } finally {
       peer.close();
     }
   }
-  async function start(project: { id: string; revision: string } | null, text: string, allowed: () => Promise<boolean>) {
+  async function start(
+    project: { id: string; revision: string } | null,
+    text: string,
+    allowed: () => Promise<boolean>,
+  ) {
     check(!unhandledCodexCommand(text));
-    const body = { text, images: [], selection: null, request: randomUUID() };
-    const result = await manageProject(
+    const body = { text, request: randomUUID() };
+    const result = await startChat(
+      { ...cfg, connect: writable(allowed) },
       project
         ? { kind: "createChat", ...body, id: project.id, revision: project.revision }
         : { kind: "createProjectlessChat", ...body },
-      () => ({ ...cfg, connect: writable(allowed) }),
     );
     return { status: result.status, id: result.threadId };
   }

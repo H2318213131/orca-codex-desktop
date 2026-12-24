@@ -1,6 +1,6 @@
-# Run from PowerShell 7 on Windows. No app is activated and no user files are accessed.
+# Only synthetic AppX manifests are used in this test.
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot '../launcher/scripts/native-codex/desktop.ps1')
+. (Join-Path $PSScriptRoot '../plugin/scripts/native-codex/desktop.ps1')
 $pkg = [pscustomobject]@{
     PackageFamilyName = 'OpenAI.Codex_2p2nqsd0c76g0'
     SignatureKind = 'Store'

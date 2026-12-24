@@ -9,7 +9,7 @@ const data = {
   projects: [{ id: "a", name: "Alpha" }],
   threads: [{ id: "t", title: "Question", group: "a", project: "Alpha" }],
 };
-test("read on demand, preserve unsent draft on refusal", async () => {
+test("opening the panel reads only the directory and preserves an unsent draft on refusal", async () => {
   const calls: Action[] = [];
   panel = await mount(ui, {
     host: mockHost({
@@ -30,9 +30,7 @@ test("read on demand, preserve unsent draft on refusal", async () => {
       },
     }),
   });
-  assert.equal(calls.length, 0);
-  await panel.press({ text: "读取会话目录" });
-  assert.equal(calls.length, 1);
+  assert.deepEqual(calls, [{ kind: "list" }]);
   await panel.press({ testId: "t" });
   assert.ok(panel.find({ text: "Fixture answer" }));
   await panel.type({ label: "消息" }, "Keep me");
@@ -55,7 +53,6 @@ test("no project is selected implicitly", async () => {
       },
     }),
   });
-  await panel.press({ text: "读取会话目录" });
   await panel.press({ text: "新聊天" });
   await panel.type({ label: "消息" }, "Hello");
   await panel.press({ text: "发送" });
@@ -66,7 +63,6 @@ test("read-only panel offers no send actions", async () => {
   panel = await mount(ui, {
     host: mockHost({ requests: { desktop: { ...data, enabled: false } } }),
   });
-  await panel.press({ text: "读取会话目录" });
   assert.equal(panel.find({ text: "新聊天" }), null);
   assert.equal(panel.find({ text: "发送" }), null);
 });
@@ -82,9 +78,9 @@ test("connection diagnostics do not open conversations", async () => {
       },
     }),
   });
-  await panel.press({ text: "检查连接" });
+  await panel.press({ text: "重新检查" });
   assert.ok(panel.find({ text: /19643 端口没有响应/ }));
-  assert.deepEqual(requests, [{ kind: "diagnose" }]);
+  assert.deepEqual(requests, [{ kind: "list" }, { kind: "list" }]);
   assert.deepEqual(panel.errors, []);
 });
 test("pinned side chat and waiting state keep their own target and usage", async () => {
@@ -120,7 +116,6 @@ test("pinned side chat and waiting state keep their own target and usage", async
       },
     }),
   });
-  await panel.press({ text: "读取会话目录" });
   await panel.select({ label: "范围" }, "recent");
   assert.equal(panel.find({ testId: "side" }), null);
   await panel.select({ label: "范围" }, "pinned");
@@ -139,6 +134,7 @@ test("Skydive requires explicit opt-in, independent of conversation access", asy
       settings: { allowSend: true },
       requests: {
         desktop: (action) => {
+          if (action.kind === "list") return { diagnostic: "stopped" };
           calls.push(action);
           return { skydive: "disconnected" };
         },
@@ -155,7 +151,7 @@ test("Skydive requires explicit opt-in, independent of conversation access", asy
   await panel.press({ text: "Skydive" });
   await settings.set("allowSkydive", false);
   await panel.settled();
-  assert.ok(panel.find({ text: "读取会话目录" }));
+  assert.ok(panel.find({ text: "启动并连接" }));
   assert.equal(panel.find({ text: "连接助手" }), null);
   assert.equal(panel.find({ text: "Skydive" }), null);
   assert.deepEqual(calls, [{ kind: "skydive", command: { op: "status" } }]);
@@ -169,6 +165,7 @@ async function mountSkydive(...responses: (string | { error: string } | Error)[]
       settings: { allowSkydive: true, allowSend: false },
       requests: {
         desktop: (action) => {
+          if (action.kind === "list") return { diagnostic: "stopped" };
           assert.equal(action.kind, "skydive");
           calls.push(action.command);
           const next = responses.shift();
@@ -312,9 +309,9 @@ test("revocation invalidates late receipts and preserves the unconfirmed draft",
   assert.deepEqual(panel.errors, []);
 });
 
-test("enhanced host directs users to the native control without a duplicate UAC prompt", async () => {
-  const { screen, calls } = await mountSkydive("native");
-  assert.ok(screen.find({ text: /标题栏/ }));
+test("unsupported worker fails closed without exposing an elevation button", async () => {
+  const { screen, calls } = await mountSkydive("unsupported");
+  assert.ok(screen.find({ text: /无法验证/ }));
   assert.equal(screen.find({ text: "连接助手" }), null);
   assert.equal(screen.find({ label: "Skydive 任务" }), null);
   await screen.press({ text: "返回会话" });
@@ -335,7 +332,6 @@ test("ordinary and Skydive drafts stay isolated across navigation", async () => 
       },
     }),
   });
-  await panel.press({ text: "读取会话目录" });
   await panel.press({ text: "新聊天" });
   await panel.type({ label: "消息" }, "Conversation");
   await panel.press({ text: "Skydive" });
@@ -352,4 +348,22 @@ test("ordinary and Skydive drafts stay isolated across navigation", async () => 
   ]);
   assert.deepEqual(panel.errors, []);
   assert.deepEqual(panel.warnings, []);
+});
+test("ordinary mode explains why, and explicit reconnect restores the catalog", async () => {
+  const actions: Action[] = [];
+  panel = await mount(ui, {
+    host: mockHost({
+      requests: {
+        desktop: (a: Action) => {
+          actions.push(a);
+          return a.kind === "connect" ? data : { diagnostic: "normal" };
+        },
+      },
+    }),
+  });
+  assert.ok(panel.find({ text: /从系统托盘退出/ }));
+  await panel.press({ text: "启动并连接" });
+  assert.ok(panel.find({ testId: "t" }));
+  assert.deepEqual(actions, [{ kind: "list" }, { kind: "connect" }]);
+  assert.deepEqual(panel.errors, []);
 });

@@ -1,4 +1,5 @@
 /workspace/
+/release/
 /node_modules/
 /.cache/
 **/.orca/

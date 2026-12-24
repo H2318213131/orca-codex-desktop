@@ -1,7 +1,4 @@
 * text=auto eol=lf
-host/*.patch -text
-adapter/** -text
-launcher/** -text
+*.png binary
 plugin/runtime/** -text
 plugin/scripts/** -text
-plugin/Open-Codex.cmd -text

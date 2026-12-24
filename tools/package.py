@@ -10,12 +10,16 @@ manifest = json.loads((source / 'orca-plugin.json').read_text(encoding='utf8'))
 out = root / 'release'
 out.mkdir(exist_ok=True)
 target = out / f"{manifest['id']}-{manifest['version']}.zip"
-paths = ['orca-plugin.json', 'tsconfig.json', 'worker/main.mjs', 'runtime/provider.cjs',
-         'runtime/NOTICE.txt', 'src/panel.tsx', 'src/Skydive.tsx', 'src/panel.test.tsx', 'src/protocol.ts',
-         'src/panel.check.ts', 'worker/skydive.mjs', 'scripts/native-codex/Connect-Skydive.ps1',
-         'scripts/native-codex/SkydiveSession.cs', 'scripts/native-codex/SkydiveWindow.cs',
-         'Open-Codex.cmd', 'scripts/native-codex/open.ps1', 'scripts/native-codex/activate.py',
-         'scripts/native-codex/desktop.ps1', 'scripts/native-codex/verify.ps1', 'README.md']
+paths = [
+    'orca-plugin.json', 'README.md',
+    'src/panel.tsx', 'src/Skydive.tsx', 'src/protocol.ts',
+    'worker/main.mjs', 'worker/connection.mjs', 'worker/skydive.mjs',
+    'runtime/provider.cjs', 'runtime/NOTICE.txt',
+    'scripts/native-codex/desktop.ps1', 'scripts/native-codex/verify.ps1',
+    'scripts/native-codex/open.ps1', 'scripts/native-codex/startup.ps1',
+    'scripts/native-codex/CodexActivation.cs', 'scripts/native-codex/Connect-Skydive.ps1',
+    'scripts/native-codex/SkydiveSession.cs', 'scripts/native-codex/SkydiveWindow.cs',
+]
 files = {manifest['id'] + '/' + name: source / name for name in paths}
 with ZipFile(target, 'w') as archive:
     for name, path in sorted(files.items()):
@@ -30,7 +34,5 @@ with ZipFile(target, 'r') as archive:
         if archive.read(name) != path.read_bytes():
             raise ValueError(name)
 digest = sha256(target.read_bytes()).hexdigest()
-checks = [f'{sha256(p.read_bytes()).hexdigest()}  {p.name}\n'
-          for p in sorted(out.glob('codex-desktop-bridge-*.zip'))]
-(out / 'SHA256SUMS').write_text(''.join(checks), encoding='ascii', newline='\n')
+(out / 'SHA256SUMS').write_text(f'{digest}  {target.name}\n', encoding='ascii', newline='\n')
 print(target.name, digest)

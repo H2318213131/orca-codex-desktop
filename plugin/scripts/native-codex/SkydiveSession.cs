@@ -56,14 +56,8 @@ internal static class SkydiveSession {
             if(args.Length!=2||!int.TryParse(args[0],out pid)||!Guid.TryParseExact(args[1],"N",out nonce))return 2;
             using(var host=Process.GetProcessById(pid)) {
                 if(host.SessionId!=Process.GetCurrentProcess().SessionId)return 3;
-#if STOCK_ORCA
                 if(pid!=ApprovedWorker.Id || host.StartTime.ToUniversalTime().Ticks!=ApprovedWorker.Start ||
                     !String.Equals(host.ProcessName,"Orca",StringComparison.OrdinalIgnoreCase))return 3;
-#else
-                var expected=Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
-                    @"..\..\..\orca\node_modules\electron\dist\electron.exe"));
-                if(!String.Equals(host.MainModule.FileName,expected,StringComparison.OrdinalIgnoreCase))return 3;
-#endif
                 host.EnableRaisingEvents=true;
                 host.Exited+=(s,e)=>Environment.Exit(0);
                 var name="orca-sky-"+nonce.ToString("N");

@@ -58,6 +58,7 @@ export function setup(context: PanelContext) {
         set(filter, "");
         set(search, "");
         set(view, "all");
+        void run({ kind: "list" });
         return;
       }
       if (key === "allowSend") {
@@ -71,6 +72,7 @@ export function setup(context: PanelContext) {
         void run({ kind: "list" });
     }),
   );
+  void run({ kind: "list" });
   return () => {
     generation++;
     lifetime = undefined;
@@ -78,7 +80,16 @@ export function setup(context: PanelContext) {
 }
 const diagnoses: Record<string, string> = {
   ready: "已核验官方桌面应用，项目目录可用。",
-  noListener: "本机 19643 端口没有响应。请退出普通启动的 Codex，然后手动运行 Open-Codex.cmd。",
+  noListener: "本机 19643 端口没有响应。",
+  stopped: "Codex Desktop 尚未运行。可以在此启动并连接。",
+  normal: "Codex 正在普通模式运行。请先保存工作，从系统托盘退出 Codex，再点「启动并连接」。",
+  notInstalled: "没有找到受支持的 Codex Desktop。请检查此 Windows 用户安装的官方商店版。",
+  launchFailed: "Windows 未能启动官方应用。请检查商店应用和脚本运行策略。",
+  portConflict: "本机 19643 端口已被占用，未能验证为官方 Codex。插件不会结束其他进程。",
+  timeout: "Codex 还没有就绪。请查看官方窗口，等首页打开后再检查。",
+  cancelled: "连接检查已取消。",
+  badHome: "请在插件设置中核对 Codex 数据目录。",
+  unsupported: "需要 Windows 上的 Orca 桌面应用。",
   unverified:
     "端口有响应，但未能核验官方应用或建立连接。请检查端口占用及应用版本，不要连接其他程序。",
   noIndex: "已连接桌面应用，但找不到可用的会话索引。请检查插件设置中的 Codex 数据目录。",
@@ -90,7 +101,7 @@ function activity(state?: string) {
 const labels: Record<string, string> = {
   unsupported: "需要 Windows 系统和受支持的官方 Codex 商店版。",
   badHome: "请填写本机 Codex 数据目录的绝对路径，或留空使用默认值。",
-  offline: "连接未就绪。请确认已用随附的启动器打开本机 Codex Desktop，并检查版本与当前账号。",
+  offline: "连接已断开。请检查 Codex 状态，点击「启动并连接」重试。",
   invalid: "请输入普通文本。独立面板不执行斜杠命令。",
   stale: "目录有变化，请刷新后再选择会话。",
   readOnly: "在 Orca 插件设置里开启「允许在独立面板发送消息」后再刷新。",
@@ -122,7 +133,7 @@ async function run(action: Action, next?: Chat) {
   try {
     const answer = await plugin.request("desktop", action, {
       signal,
-      timeoutMs: writing ? 120000 : 60000,
+      timeoutMs: writing || action.kind === "list" || action.kind === "connect" ? 120000 : 60000,
     });
     if (attempt !== generation || signal?.aborted) return;
     if ("diagnostic" in answer) {
@@ -220,28 +231,30 @@ export default function Panel() {
           {diagnoses[status] ?? "请重新检查连接。"}
         </Text>
       ) : null}
+      {data && ((status && status !== "ready") || info === labels.offline) ? (
+        <Button variant="outline" disabled={busy} onPress={() => void run({ kind: "connect" })}>
+          启动并连接
+        </Button>
+      ) : null}
       {!data ? (
         <Stack gap="md">
-          <Card title="手动开启本机调试">
+          {!busy ? (
             <Stack gap="sm">
-              <Text>1. 保存工作，从托盘退出普通启动的 Codex。</Text>
-              <Text>2. 在解压的插件目录中双击 Open-Codex.cmd，等桌面首页打开。</Text>
-              <Text>3. 点击「检查连接」，确认后再读取会话。</Text>
+              <Row gap="sm" wrap>
+                <Button onPress={() => void run({ kind: "connect" })}>启动并连接</Button>
+                <Button variant="outline" onPress={() => void refresh()}>
+                  重新检查
+                </Button>
+              </Row>
               <Text muted size="xs">
-                只连接 127.0.0.1:19643。插件不会启动、关闭或登录 Codex。
+                仅在 Codex 未运行时启动本机调试。已有任务不会被中断。
               </Text>
             </Stack>
-          </Card>
-          <Button variant="outline" disabled={busy} onPress={() => void run({ kind: "diagnose" })}>
-            检查连接
-          </Button>
-          <Button disabled={busy} onPress={() => void refresh()}>
-            读取会话目录
-          </Button>
+          ) : null}
           <Collapsible title="安装位置与数据目录">
             <Text>
-              启动器会从当前用户的 Windows 商店注册信息中查找程序。使用自定义 CODEX_HOME
-              时，在插件设置中填写数据目录，不要填写 exe 的位置。
+              插件从当前用户的 Windows 商店注册信息中查找应用，仅连接 127.0.0.1:19643。使用自定义
+              CODEX_HOME 时，在插件设置中填写数据目录，不要填写 exe 的位置。
             </Text>
           </Collapsible>
         </Stack>

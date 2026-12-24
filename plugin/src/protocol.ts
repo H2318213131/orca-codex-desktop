@@ -42,6 +42,7 @@ export type SkydiveCommand =
 export type Action =
   | { kind: "skydive"; command: SkydiveCommand }
   | { kind: "diagnose" }
+  | { kind: "connect" }
   | { kind: "list" }
   | { kind: "read"; id: string }
   | { kind: "create"; project: string | null; text: string }
