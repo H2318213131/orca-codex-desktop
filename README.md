@@ -1,6 +1,6 @@
 <h1 align="center">Codex Desktop for Orca</h1>
 
-<p align="center">在 Orca 侧栏找到你的 Codex 项目、普通聊天和侧聊，查看进度，继续对话。</p>
+<p align="center"><strong>Orca 与 Codex Desktop 共享会话。</strong>在一端开始对话，换到另一端接着聊。</p>
 <p align="center">
   <strong><a href="https://github.com/H2318213131/orca-codex-desktop/releases/download/v0.4.0/codex-desktop-bridge-0.4.0.zip">下载 Windows 插件 0.4.0</a></strong>
   · <a href="https://github.com/H2318213131/orca-codex-desktop/releases/latest">最新 Release</a>
