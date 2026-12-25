@@ -1,13 +1,13 @@
-# Codex Desktop for Orca · 0.4.1
+# Codex Desktop for Orca · 0.5.0
 
 在 Windows 版 Orca 的侧栏查看本机 Codex Desktop 的项目、置顶、最近、侧聊和用量。启用后插件自动检查连接，打开面板就能读取目录。只有选中会话时才读取最近的文字。无需另外安装 Python、Node.js 或 Codex CLI。
 
 ## 安装
 
 1. 准备 Windows 商店版 Codex Desktop 和 Windows 桌面版 Orca 1.4.295 或更高版本。首次使用 Codex 时，先在官方应用中完成登录。插件不处理账号登录。
-2. 从 [GitHub Releases](https://github.com/H2318213131/orca-codex-desktop/releases/latest) 下载 `codex-desktop-bridge-0.4.1.zip` 并解压。安装包在 Assets 里，GitHub 自动生成的 Source code 是开发源码。
+2. 从 [GitHub Releases](https://github.com/H2318213131/orca-codex-desktop/releases/latest) 下载 `codex-desktop-bridge-0.5.0.zip` 并解压。安装包在 Assets 里，GitHub 自动生成的 Source code 是开发源码。
 3. 在 Orca 选择 **插件 → 添加插件 → 从文件夹**，选择或粘贴直接包含 `orca-plugin.json` 的 `codex-desktop-bridge` 文件夹。请勿选择 ZIP 或它的上级文件夹。
-4. 核对来源、可信 Worker 和权限后启用，打开 **Codex Desktop** 面板。若装过开发目录，请先移除同名的开发项。0.4.1 沿用 0.4.0 的权限。
+4. 核对来源、可信 Worker 和权限后启用，打开 **Codex Desktop** 面板。若装过开发目录，请先移除同名的开发项。0.5.0 的插件能力与 0.4.1 一致，新增的会话设置写入默认关闭。
 
 ## 启动后会发生什么
 
@@ -26,6 +26,16 @@
 ## 聊天
 
 面板默认只读。在插件设置中打开「允许在独立面板发送消息」后，可以继续空闲会话、按所选项目新建会话，或不选项目新建普通聊天。选择「最近」可按条数或时间查看。长消息只显示节选，附件以占位符表示。需要查看最新回复时点「刷新」。发送结果不明时，请先在官方应用中核对，避免重复提交。
+
+## 会话设置
+
+进入已有会话后点 **会话设置**，可查看官方 Desktop 为此会话提供的权限和模型选项。**状态与额度** 展示会话编号与额度窗口，**MCP** 只列出服务器名称、工具数量和加载结果。
+
+要修改设置，请在 Orca 插件设置里打开「允许手动更改会话设置」。此开关默认关闭，独立于发送和 Skydive。选择新值后还要确认。完全访问允许 Codex 运行命令、读写文件和联网，自动审查允许 Codex 代你审查部分操作。只在理解影响时选择，切换只影响本会话后续操作。
+
+在输入框中单独输入 `/status`、`/mcp` 可打开对应详情。`/permissions`、`/model`、`/reasoning`、`/fast`、`/plan`、`/pin` 和 `/rename` 打开会话设置，输入命令不会直接改值。`/chat` 打开无项目草稿，`/project` 选择项目，`/new` 沿用当前项目。未支持的命令保留在输入框中。
+
+若显示「载入权限」，请点选并确认重新连接。忙碌、缺少官方支持或权限已变化时，结束当前任务后重新读取。不要在结果未确认时重复提交。
 
 ## 权限
 

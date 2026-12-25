@@ -36,6 +36,7 @@ assert.deepEqual(
 for (const [key, value] of Object.entries({
   autoStartCodex: true,
   allowSend: false,
+  allowSessionChanges: false,
   allowSkydive: false,
 })) {
   assert.equal(settings.find((s) => s.key === key)?.default, value, key);

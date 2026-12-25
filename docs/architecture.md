@@ -17,7 +17,9 @@
 | --- | --- |
 | [目录](../provider/bridge/catalog.ts) · [只读快照](../provider/bridge/snapshot.ts) | 读取本机目录索引和特定布局键，合并已提交的 SQLite WAL。只在进程内存里查询快照。 |
 | [会话](../provider/bridge/threads.ts) · [侧聊](../provider/bridge/sides.ts) | 仅列出当前账号在官方应用可见的会话。对照工作目录和父子关系。不会按标题相似度猜测会话。 |
-| [桌面调用](../provider/bridge/page.ts) | 只提供面板用到的目录、会话、近期文字和发送操作。按同一个已核验的版本选择会话服务、项目和创建入口。识别失败时停止，写入结果不明时不换入口重发。 |
+| [桌面调用](../provider/bridge/page.ts) | 按已核验的版本选择会话服务、项目和创建入口，识别失败时停止，写入结果不明时不换入口重发。 |
+| [会话设置](../provider/bridge/session.ts) · [权限](../provider/bridge/permissions.ts) | 在官方窗口中按项目策略和模型计算候选项。只允许当前已打开的会话，一次确认对应一个版本。设置变化、停用或切换目标会使旧确认失效。返回慢时只重试读取。 |
+| [MCP 状态](../provider/bridge/mcp.ts) · [额度](../provider/bridge/quota.ts) | 用户打开时才读取。MCP 列表仅传递名称、工具数量和失败标记。额度只显示官方报告的值，没有兑换、登录或账单操作。 |
 | [文字发送](../provider/bridge/send.ts) | 发出前复核开关、项目版本、会话状态及工作目录。保存本机请求回执，结果不明时不重发，不把指令当普通输入发送。 |
 | [Skydive](../plugin/worker/skydive.mjs) | 单独的设置和显式连接。打开插件、读取会话和普通发送都不触发 UAC。只允许专用助手连接通过身份核验的签名进程，拒绝不匹配的工作进程。 |
 
@@ -28,6 +30,6 @@
 - 面板使用 Orca 清单 v2 和组件 API。状态栏、通知、设置与面板依照 [Orca 插件文档](https://orca.dev/docs/plugins/overview) 和 [v1.4.295](https://github.com/stablyai/orca/tree/v1.4.295) 验证。更新的 Orca 可能采用独立的运行时进程，Skydive 身份验证不通过时会保持不可用。
 - 连接、索引、侧聊和发送来自本仓库 0.3.0 的适配实现，保留实际使用的接口，已独立于 Orca 整体构建。部分逻辑沿用上游 Orca 的并发读取和运行时处理，遵循 [MIT 许可](../LICENSE)。
 - `plugin/runtime/provider.cjs` 由 [独立入口](../provider/desktop.ts) 生成。打包依赖和许可证见 [NOTICE](../plugin/runtime/NOTICE.txt)。
-- 0.4.1 在 Windows 商店版 Codex Desktop 26.1218.6710.0 上核验了目录和新建会话。保留 26.1215 的适配并以模拟数据回归。
+- 0.5.0 在 Windows 商店版 Codex Desktop 26.1218.6710.0 上核验了目录、新建会话、单会话权限切换和还原。保留 26.1215 的目录适配并以模拟数据回归。旧版缺少可核验的权限入口时仅禁用相关能力。
 
 [安装和排查](../plugin/README.md) · [开发与验证](verification.md)

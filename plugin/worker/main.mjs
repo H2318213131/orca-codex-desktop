@@ -21,13 +21,19 @@ export function register(orca, create, helper, startup) {
   let currentHome;
   let projects = new Map();
   let threads = new Set();
+  let selected = null;
+  let menuRevision = null;
   let busy = false;
   let closed = false;
   let epoch = 0;
   const change = orca.settings.onDidChange?.(({ key }) => {
     if (key === "autoStartCodex" || key === "codexHome") link?.changed(key);
-    if (key === "allowSend" || key === "codexHome") epoch++;
+    if (key === "allowSend" || key === "allowSessionChanges" || key === "codexHome") {
+      epoch++;
+      menuRevision = null;
+    }
     if (key === "codexHome") {
+      selected = null;
       projects.clear();
       threads.clear();
       service = undefined;
@@ -48,6 +54,7 @@ export function register(orca, create, helper, startup) {
       const home = await orca.settings.get("codexHome");
       const requestedHome = typeof home === "string" ? home.trim() : "";
       if (currentHome !== requestedHome) {
+        selected = menuRevision = null;
         projects.clear();
         threads.clear();
         service = undefined;
@@ -57,6 +64,7 @@ export function register(orca, create, helper, startup) {
       if (action?.kind === "diagnose")
         return { diagnostic: await (link?.check() ?? service.diagnose()) };
       if (action?.kind === "list" || action?.kind === "connect") {
+        selected = menuRevision = null;
         const state = await (action.kind === "connect" ? link?.check("connect") : link?.pending());
         if (closed || signal?.aborted || issued !== epoch) return { error: "cancelled" };
         if (state && state !== "ready") return { diagnostic: state };
@@ -73,10 +81,48 @@ export function register(orca, create, helper, startup) {
       }
       if (action?.kind !== "create" && !threads.has(action?.id)) return { error: "stale" };
       if (action.kind === "read") {
+        selected = menuRevision = null;
         const result = await service.read(action.id);
         if (closed || signal?.aborted || issued !== epoch) return { error: "cancelled" };
         for (const side of result.sides) threads.add(side.id);
+        selected = action.id;
         return { ...result, enabled };
+      }
+      if (action.kind === "inspect" || action.kind === "configure") {
+        if (selected !== action.id || issued !== epoch) return { error: "stale" };
+        const active = () =>
+          !closed && !signal?.aborted && issued === epoch && selected === action.id;
+        const allowed = async () => {
+          const live = await orca.settings.get("codexHome");
+          return (
+            (typeof live === "string" ? live.trim() : "") === requestedHome &&
+            (await orca.settings.get("allowSessionChanges")) === true &&
+            active()
+          );
+        };
+        if (action.kind === "inspect") {
+          menuRevision = null;
+          if (!["options", "mcp", "status"].includes(action.section)) return { error: "invalid" };
+          const result = await service.inspect(selected, action.section);
+          const canManage = await allowed();
+          if (!active()) return { error: "cancelled" };
+          menuRevision = canManage ? (result.menu?.revision ?? null) : null;
+          return { ...result, canManage };
+        }
+        if (!(await allowed())) return { error: "settingsLocked" };
+        if (!menuRevision || action.revision !== menuRevision || action.confirmed !== true)
+          return { error: "stale" };
+        menuRevision = null;
+        dispatched = true;
+        const result = await service.configure(action, allowed);
+        if (!active()) return { error: "cancelled" };
+        if (result.status !== "ok")
+          return {
+            error: ["busy", "stale", "invalid", "unavailable", "cancelled"].includes(result.status)
+              ? result.status
+              : "settingsUnknown",
+          };
+        return { updated: true };
       }
       if (
         !write ||
@@ -100,6 +146,7 @@ export function register(orca, create, helper, startup) {
         );
       };
       if (!(await allowed())) return { error: "cancelled" };
+      menuRevision = null;
       dispatched = true;
       const result =
         action.kind === "create"
@@ -118,7 +165,13 @@ export function register(orca, create, helper, startup) {
         const diagnostic = await link.check().catch(() => "unverified");
         return { diagnostic: diagnostic === "ready" ? "incompatible" : diagnostic };
       }
-      return { error: dispatched ? "unconfirmed" : "offline" };
+      return {
+        error: dispatched
+          ? action?.kind === "configure"
+            ? "settingsUnknown"
+            : "unconfirmed"
+          : "offline",
+      };
     } finally {
       busy = false;
     }
@@ -130,6 +183,7 @@ export function register(orca, create, helper, startup) {
     if (typeof change === "function") change();
     else change?.dispose?.();
     sky.dispose();
+    selected = menuRevision = null;
     threads.clear();
     projects.clear();
   };

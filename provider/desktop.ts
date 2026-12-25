@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { sessionTools } from "./bridge/session.ts";
 import { join, isAbsolute, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { connect as connectSocket } from "node:net";
@@ -291,5 +292,5 @@ export function desktop(verifier: string, configuredHome = "") {
     );
     return { status: result.status, id: result.threadId };
   }
-  return { diagnose, catalog, read, send, start };
+  return { diagnose, catalog, read, send, start, ...sessionTools(cfg) };
 }

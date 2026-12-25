@@ -386,3 +386,57 @@ test("a changed Desktop interface can recover through a read-only directory chec
   assert.deepEqual(actions, [{ kind: "list" }, { kind: "list" }]);
   assert.deepEqual(panel.errors, []);
 });
+
+test("selecting a permission opens confirmation, cancellation and typed slash commands never submit it", async () => {
+  const calls: Action[] = [];
+  const menu = {
+    revision: "a".repeat(64),
+    name: "Example",
+    busy: false,
+    pinned: false,
+    attach: false,
+    controls: [],
+    permission: { current: "workspace", choices: ["read-only", "workspace", "full-access"] },
+  };
+  panel = await mount(ui, {
+    host: mockHost({
+      requests: {
+        desktop: (action: Action) => {
+          calls.push(action);
+          if (action.kind === "list") return data;
+          if (action.kind === "read")
+            return { enabled: true, active: false, partial: false, sides: [], messages: [] };
+          if (action.kind === "configure") return { updated: true };
+          return { menu, canManage: true };
+        },
+      },
+    }),
+  });
+  await panel.press({ testId: "t" });
+  await panel.type({ label: "消息" }, "/permissions full-access");
+  await panel.press({ text: "发送" });
+  assert.equal(panel.valueOf({ label: "消息" }), "/permissions full-access");
+  await panel.press({ text: "会话设置" });
+  await panel.select({ label: "权限" }, "full-access");
+  assert.ok(panel.find({ text: /无需逐次询问/ }));
+  await panel.press({ text: "取消" });
+  assert.equal(calls.filter((c) => c.kind === "configure" || c.kind === "send").length, 0);
+  await panel.select({ label: "权限" }, "read-only");
+  await panel.press({ text: "确认更改" });
+  assert.deepEqual(
+    calls.filter((c) => c.kind === "configure"),
+    [
+      {
+        kind: "configure",
+        id: "t",
+        revision: menu.revision,
+        option: "permission",
+        value: "read-only",
+        confirmed: true,
+      },
+    ],
+  );
+  assert.equal(panel.valueOf({ label: "消息" }), "/permissions full-access");
+  assert.deepEqual(panel.errors, []);
+  assert.deepEqual(panel.warnings, []);
+});

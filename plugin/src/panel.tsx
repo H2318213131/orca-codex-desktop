@@ -26,10 +26,12 @@ import {
 } from "orca";
 import type { Action, Catalog, Chat, Page } from "./protocol";
 import { setupSkydive, Skydive, SkydiveEntry, skydiveOpen } from "./Skydive";
+import { SessionControls, showSessionView } from "./SessionControls";
 
 const catalog = atom<Catalog | null>(null);
 const selection = atom<Chat | null>(null);
 const draftProject = atom<string | null>(null);
+const choosingProject = atom(false);
 const transcript = atom<Page | null>(null);
 const pending = atom(false);
 const notice = atom("");
@@ -68,6 +70,7 @@ export function setup(context: PanelContext) {
         if (current) set(catalog, { ...current, enabled });
         if (page) set(transcript, { ...page, enabled });
       }
+      if (key === "allowSessionChanges" || key === "allowSend") showSessionView(null);
       if (key === "recentRange" && read(catalog) && !read(selection) && read(draftProject) === null)
         void run({ kind: "list" });
     }),
@@ -75,6 +78,7 @@ export function setup(context: PanelContext) {
   void run({ kind: "list" });
   return () => {
     generation++;
+    showSessionView(null);
     lifetime = undefined;
   };
 }
@@ -93,12 +97,15 @@ const diagnoses: Record<string, string> = {
   unverified:
     "端口有响应，但未能核验官方应用或建立连接。请检查端口占用及应用版本，不要连接其他程序。",
   noIndex: "已连接桌面应用，但找不到可用的会话索引。请检查插件设置中的 Codex 数据目录。",
-  incompatible: "已检测到 Codex，暂时无法读取会话。等主页加载完再试，仍失败时请检查插件与 Codex 的版本兼容性。",
+  incompatible:
+    "已检测到 Codex，暂时无法读取会话。等主页加载完再试，仍失败时请检查插件与 Codex 的版本兼容性。",
 };
 function activity(state?: string) {
   return state === "waiting" ? "等待回答" : state === "permission" ? "等待审批" : "进行中";
 }
 const labels: Record<string, string> = {
+  settingsLocked: "会话设置尚未获准更改，请核对插件设置。",
+  settingsUnknown: "无法确认设置是否已更改。请重新读取或在 Codex Desktop 核对。",
   unsupported: "需要 Windows 系统和受支持的官方 Codex 商店版。",
   badHome: "请填写本机 Codex 数据目录的绝对路径，或留空使用默认值。",
   offline: "连接已断开。请检查 Codex 状态，点击「启动并连接」重试。",
@@ -117,6 +124,8 @@ function edit(text: string) {
   set(drafts, { ...read(drafts), [key()]: text });
 }
 function back() {
+  showSessionView(null);
+  set(choosingProject, false);
   set(transcript, null);
   set(selection, null);
   set(draftProject, null);
@@ -125,6 +134,8 @@ function back() {
 }
 async function run(action: Action, next?: Chat) {
   if (read(pending)) return;
+  if (action.kind !== "diagnose") showSessionView(null);
+  set(choosingProject, false);
   const attempt = generation;
   const signal = lifetime;
   set(pending, true);
@@ -142,6 +153,23 @@ async function run(action: Action, next?: Chat) {
       if (action.kind === "diagnose" || answer.error === "offline") set(diagnostic, "");
       if (answer.error === "unconfirmed") set(uncertain, true);
       set(notice, labels[answer.error] ?? "操作未完成，请刷新重试。");
+    } else if (action.kind === "inspect" && ("menu" in answer || "lines" in answer)) {
+      if (read(selection)?.id === action.id)
+        showSessionView({ ...answer, id: action.id, section: action.section });
+    } else if (action.kind === "configure" && "updated" in answer) {
+      const current = read(selection);
+      if (!current || current.id !== action.id) return;
+      if (action.option === "rename") set(selection, { ...current, title: action.value });
+      if (action.option === "pin") set(selection, { ...current, pinned: action.value === "true" });
+      set(notice, "已更新当前会话。");
+      const details = await plugin.request(
+        "desktop",
+        { kind: "inspect", section: "options", id: action.id },
+        { signal, timeoutMs: 60000 },
+      );
+      if (attempt !== generation || signal?.aborted || read(selection)?.id !== action.id) return;
+      if ("menu" in details) showSessionView({ ...details, id: action.id });
+      else set(notice, "更改已确认，重新读取会话设置失败。");
     } else if ("threads" in answer) {
       set(diagnostic, "");
       if (
@@ -172,14 +200,79 @@ async function run(action: Action, next?: Chat) {
     }
   } catch {
     if (attempt !== generation || signal?.aborted) return;
-    set(uncertain, writing);
-    set(notice, writing ? labels.unconfirmed! : "无法连接插件进程，请检查插件授权后重试。");
+    if (writing) set(uncertain, true);
+    set(
+      notice,
+      writing
+        ? labels.unconfirmed!
+        : action.kind === "configure"
+          ? labels.settingsUnknown!
+          : "无法连接插件进程，请检查插件授权后重试。",
+    );
   } finally {
     if (attempt === generation) set(pending, false);
   }
 }
 function open(chat: Chat) {
   return run({ kind: "read", id: chat.id }, chat);
+}
+function submit(chat: Chat | null, draft: string | null, text: string) {
+  const entered = text.trim();
+  if (!entered.startsWith("/"))
+    return run(
+      chat ? { kind: "send", id: chat.id, text } : { kind: "create", project: draft || null, text },
+    );
+  const name = entered.toLowerCase();
+  if (name === "/new" || name === "/chat" || name === "/project") {
+    if (name === "/project") {
+      if (!read(catalog)?.projects.length) {
+        set(notice, "没有可用项目，请先在 Codex Desktop 添加项目。");
+        return;
+      }
+      showSessionView(null);
+      set(notice, "");
+      set(choosingProject, true);
+      return;
+    }
+    if (name === "/new" && chat && !chat.group) {
+      set(notice, "未确认所属项目，请用 /project 或 /chat 选择新会话位置。");
+      return;
+    }
+    const group = name === "/chat" ? "" : (chat?.group ?? draft);
+    if (group && group !== "chats" && !read(catalog)?.projects.some((p) => p.id === group)) {
+      set(notice, "未找到此会话的项目，请在列表中重新选择。");
+      return;
+    }
+    const target = group && group !== "chats" ? group : "";
+    edit("");
+    back();
+    set(draftProject, target);
+    return;
+  }
+  if (chat) {
+    const section =
+      name === "/mcp"
+        ? "mcp"
+        : name === "/status"
+          ? "status"
+          : [
+                "/permissions",
+                "/model",
+                "/reasoning",
+                "/effort",
+                "/fast",
+                "/rename",
+                "/pin",
+                "/plan",
+              ].includes(name)
+            ? "options"
+            : null;
+    if (section) {
+      edit("");
+      return run({ kind: "inspect", id: chat.id, section });
+    }
+  }
+  set(notice, "当前面板不支持此命令，已保留草稿。");
 }
 
 export default function Panel() {
@@ -225,7 +318,11 @@ export default function Panel() {
         <SkydiveEntry />
       </Row>
       {busy ? <Spinner label="正在连接本机…" /> : null}
-      {info ? <Text tone={info.startsWith("已送达") ? "success" : "warning"}>{info}</Text> : null}
+      {info ? (
+        <Text tone={info.startsWith("已送达") || info.startsWith("已更新") ? "success" : "warning"}>
+          {info}
+        </Text>
+      ) : null}
       {status ? (
         <Text tone={status === "ready" ? "success" : "warning"}>
           {diagnoses[status] ?? "请重新检查连接。"}
@@ -288,6 +385,7 @@ export default function Panel() {
               {remaining !== null ? (
                 <Progress label={"上下文剩余 " + remaining + "%"} value={remaining} />
               ) : null}
+              {chat ? <SessionControls chat={chat} busy={busy} run={run} /> : null}
               {usage &&
               (usage.model ||
                 usage.used !== null ||
@@ -339,23 +437,43 @@ export default function Panel() {
                 rows={4}
                 maxLength={8000}
                 value={value}
-                disabled={busy}
+                disabled={busy || read(choosingProject)}
                 onChange={edit}
                 placeholder="输入消息"
               />
+              {read(choosingProject) ? (
+                <Card title="选择新会话项目">
+                  <Select
+                    label="项目"
+                    value="*"
+                    options={[
+                      { value: "*", label: "选择项目" },
+                      ...data.projects.slice(0, 498).map((p) => ({ value: p.id, label: p.name })),
+                    ]}
+                    onChange={(id) => {
+                      if (!data.projects.some((p) => p.id === id) || !read(choosingProject)) return;
+                      edit("");
+                      back();
+                      set(draftProject, id);
+                    }}
+                  />
+                  <Button variant="ghost" onPress={() => set(choosingProject, false)}>
+                    取消
+                  </Button>
+                </Card>
+              ) : null}
               <Button
                 disabled={
-                  busy || !value.trim() || !!page?.active || read(uncertain) || !!(chat && !page)
+                  busy ||
+                  read(choosingProject) ||
+                  !value.trim() ||
+                  (!!page?.active && !value.trim().startsWith("/")) ||
+                  read(uncertain) ||
+                  !!(chat && !page)
                 }
-                onPress={() =>
-                  void run(
-                    chat
-                      ? { kind: "send", id: chat.id, text: value }
-                      : { kind: "create", project: draft || null, text: value },
-                  )
-                }
+                onPress={() => void submit(chat, draft, value)}
               >
-                {page?.active ? "等待当前回合结束" : "发送"}
+                {page?.active && !value.trim().startsWith("/") ? "等待当前回合结束" : "发送"}
               </Button>
             </Stack>
           ) : (

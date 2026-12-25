@@ -3,8 +3,8 @@
   "execution": "trusted-worker",
   "id": "codex-desktop-bridge",
   "name": "Codex Desktop",
-  "description": "在 Orca 中查看和继续本机 Codex 会话。启用时检查连接，默认仅在 Codex 未运行时启动本机调试。发送和 Skydive 单独授权。",
-  "version": "0.4.1",
+  "description": "Orca 与 Codex Desktop 共享会话。启动时检查连接，按需查看额度和工具状态。发送、更改会话设置与 Skydive 分别授权。",
+  "version": "0.5.0",
   "engines": { "orca": ">=1.4.295" },
   "pluginApi": 1,
   "main": "worker/main.mjs",
@@ -49,6 +49,13 @@
         "key": "allowSend",
         "title": "允许在独立面板发送消息",
         "description": "仅限手动发送。新聊天会出现在官方 Desktop，可能消耗额度。此开关只控制本面板。",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "allowSessionChanges",
+        "title": "允许手动更改会话设置",
+        "description": "仅在当前打开的会话内确认后更改权限、模型和其他选项、重命名或切换置顶。默认关闭，不修改全局设置。",
         "type": "boolean",
         "default": false
       },

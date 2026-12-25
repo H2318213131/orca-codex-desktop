@@ -9,6 +9,14 @@ import { unavailable, asRecord } from "./files.ts";
 import { invokeDesktop, resolveDesktop } from "./page.ts";
 const methods = [
   "projects",
+  "permissionOptions",
+  "mcpStatus",
+  "desktopQuota",
+  "modelOptions",
+  "setModel",
+  "pin",
+  "rename",
+  "changePermission",
   "createChat",
   "thread/loaded/list",
   "thread/list",

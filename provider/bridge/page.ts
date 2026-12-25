@@ -1,3 +1,6 @@
+import { desktopPermissions } from "./permissions.ts";
+import { desktopMcpStatus } from "./mcp.ts";
+
 export const resolveDesktop = String.raw`(async function nativeClient() {
   for (const script of document.scripts) {
     if (!/^app:\/\/-\/assets\/\d+\.[a-f\d]+\.js$/.test(script.src)) continue
@@ -39,14 +42,16 @@ export const invokeDesktop = `async function(bridge, method, params) {
   const modules=bridge.runtime?.c
   // Select one known Desktop module family. Never retry a write with a different family.
   const desktop1218=bridge.managerId==='tR6j'
+  ${desktopPermissions}
+  ${desktopMcpStatus}
   const desktopIds=desktop1218?
-    {state:'UDwz',projects:'wEbs',services:'J3me',pins:'Iyi6'}:
-    {state:'Wbxh',projects:'ndjw',services:'GaA7',pins:'TjTj'}
+    {state:'UDwz',projects:'wEbs',services:'J3me',pins:'Iyi6',routes:'warl',resolve:'nQsk'}:
+    {state:'Wbxh',projects:'ndjw',services:'GaA7',pins:'TjTj',routes:'V3rO',resolve:'q77y'}
   const compactNames=desktop1218||!!modules?.ndjw?.exports?.G && !!modules?.Wbxh?.exports?.M &&
     typeof modules?.Wbxh?.exports?.F==='function' && !modules.ndjw.exports.Gv
   const names=compactNames?
-    {projectState:'M',projects:'G',readState:'F',create:'N',pins:'S'}:
-    {projectState:'Mo',projects:'Gv',readState:'F6',create:'Nw',pins:'S6'}
+    {projectState:'M',projects:'G',readState:'F',create:'N',pins:'S',pin:'e',unpin:'x',binding:'i'}:
+    {projectState:'Mo',projects:'Gv',readState:'F6',create:'Nw',pins:'S6',pin:'NT',unpin:'xm',binding:'iB'}
   // Only use chunk numbers present in this build's own asset map.
   const hasChunk=id=>{
     const path=bridge.runtime?.u?.(id)
@@ -63,6 +68,8 @@ export const invokeDesktop = `async function(bridge, method, params) {
     }
     return runtime?.m?.[id]?runtime(id):undefined
   }
+  const localThreadPath=id=>compactNames?'/local/'+id:modules?.meUz?.exports?._RT?.(id)
+
   const pinModule=id=>bridge.runtime?.c?.[id]?.exports
   const localPins=data=>data?.threadIdsByHostId==null?data?.threadIds:data.threadIdsByHostId.local??[]
   const pinnedTabs=()=>{
@@ -79,6 +86,180 @@ export const invokeDesktop = `async function(bridge, method, params) {
       const pinnedSides=pinnedTabs()?.map(t=>({id:t.tabId.slice(9),parent:t.threadId,title:t.title}))
       return {pinnedThreadIds,pinnedSides}
     }catch{return {pinnedThreadIds}}
+  }
+  if(method==='pin'){
+    const {scope}=bridge
+    const {threadId,pinned,parent,title}=params
+    const unavailable={status:'unavailable'},ok={status:'ok'},unknown={status:'unknown'}
+    if(parent){
+      const tabs=pinModule(desktopIds.pins),routes=pinModule(desktopIds.routes)
+      const tabId='sidechat:'+threadId
+      const existing=pinnedTabs()
+      if(!existing||!tabs[names.unpin]||!tabs[names.pin])return unavailable
+      const match=t=>t.threadId===parent&&t.tabId===tabId
+      const prior=existing.find(match)
+      if(!!prior===pinned)return ok
+      if(!pinned){
+        tabs[names.unpin](scope,prior.id)
+      }else{
+        if(!routes?.getThreadScopeRouteId||!routes[names.binding])return unavailable
+        const route=routes.getThreadScopeRouteId({routeKind:'local-thread',conversationId:parent})
+        const clientThreadId=scope.get(routes[names.binding],route)
+        const routePath=localThreadPath(parent)
+        if(typeof clientThreadId!=='string'||!clientThreadId||clientThreadId===parent||
+           routePath!=='/local/'+parent)return unavailable
+        const id=JSON.stringify([null,'local',clientThreadId,tabId])
+        const order=Math.max(0,...scope.get(tabs[names.pins]).map(t=>t.order))+1
+        const value={id,accountId:null,hostId:'local',threadId:parent,clientThreadId,tabId,
+          tabKind:'local-side-chat',title,routePath,routeSearch:'',order}
+        tabs[names.pin](scope,{[id]:{value}})
+      }
+      return pinnedTabs()?.some(match)===pinned?ok:unknown
+    }
+    const toggle=desktop1218?pinModule('Qjx9')?.b:pinModule('sq4L')?.L
+    const service=pinModule(desktopIds.services)?.appServices?.pinnedThreads
+    const resolve=pinModule(desktopIds.resolve)?.P
+    if(!toggle||!service?.list||!resolve)return unavailable
+    const read=async()=>localPins(await resolve(service.list({hostId:'local',useAppServerPins:true})))
+    const ids=await read()
+    if(!Array.isArray(ids))return unavailable
+    if(ids.includes(threadId)!==pinned){
+      const changed=await toggle(scope,threadId,pinned,undefined,desktop1218?{pinHostId:'local'}:{hostId:'local'})
+      if(changed===false)return unavailable
+      if((await read())?.includes(threadId)!==pinned)return unknown
+    }
+    if(readPins().pinnedThreadIds?.includes(threadId)!==pinned){
+      await queries?.invalidateQueries?.({queryKey:['vscode','list-pinned-threads'],refetchType:'all'})
+    }
+    return readPins().pinnedThreadIds?.includes(threadId)===pinned?ok:unknown
+  }
+
+  if(method==='desktopQuota'){
+    const value=await client.sendRequest('account/rateLimits/read',{})
+    const window=w=>w&&({usedPercent:w.usedPercent,windowDurationMins:w.windowDurationMins,resetsAt:w.resetsAt})
+    const pool=p=>p&&({
+      limitId:p.limitId,limitName:p.limitName,normalModelSlug:p.normalModelSlug,planType:p.planType,
+      primary:window(p.primary),secondary:window(p.secondary),
+      individualLimit:p.individualLimit&&{remainingPercent:p.individualLimit.remainingPercent,resetsAt:p.individualLimit.resetsAt},
+      credits:p.credits&&{hasCredits:p.credits.hasCredits,unlimited:p.credits.unlimited,balance:p.credits.balance},
+      spendControlReached:p.spendControlReached,rateLimitReachedType:p.rateLimitReachedType
+    })
+    const grants=value.rateLimitResetCredits
+    return {ordinaryUsageAllowed:value.ordinaryUsageAllowed,rateLimits:pool(value.rateLimits),
+      pools:Object.entries(value.rateLimitsByLimitId??{}).map(([key,p])=>({...pool(p),limitId:p?.limitId??key})),
+      rateLimitResetCredits:grants&&{availableCount:grants.availableCount,totalEarnedCount:grants.totalEarnedCount,nextExpiresAt:grants.nextExpiresAt,
+        credits:grants.credits?.map(({status,resetType,grantedAt,expiresAt,title,description})=>({status,resetType,grantedAt,expiresAt,title,description}))}}
+  }
+  const turnSettings=c=>{
+    if(!c)return undefined
+    const current=c.latestThreadSettings
+    return {interactionMode:c.latestCollaborationMode?.mode,serviceTier:current?.serviceTier??'default',
+      personality:current?.personality??'none'}
+  }
+  if(method==='modelOptions'){
+    const {threadId,modelProvider,currentModel,refresh,attachedToThreadId}=params
+    const key=JSON.stringify([threadId,modelProvider,currentModel])
+    const cached=bridge.models?.get(key)
+    if(!refresh&&cached?.until>Date.now())return cached.value
+    if(threadId){const listed=await client.sendRequest('thread/list',{currentAccountOnly:true,includedThreadIds:[threadId],attachedToThreadId,modelProviders:[],archived:false,limit:1})
+    if(!listed.data.some(t=>t.id===threadId))return {models:[],restricted:true}}
+    const modes=await client.sendRequest('collaborationMode/list',{}).then(r=>
+      r.data.map(m=>m.mode).filter(m=>m==='default'||m==='plan')).catch(()=>[])
+    async function catalog(provider){
+      const models=[]
+      let cursor=null
+      const seen=new Set()
+      do{
+        const result=await client.sendRequest('model/list',{cursor,limit:100,includeHidden:false,...(provider?{modelProvider:provider}:{})})
+        for(const m of result.data){
+          if(m?.hidden||typeof m?.model!=='string'||!m.model.trim())continue
+          const efforts=Array.isArray(m.supportedReasoningEfforts)?m.supportedReasoningEfforts.map(e=>typeof e==='string'?e:e?.reasoningEffort).filter(e=>typeof e==='string'&&e):[]
+          const tiers=(m.serviceTiers?.length?m.serviceTiers:m.additionalSpeedTiers??[]).flatMap(t=>{
+            if(typeof t==='string')return [{value:t,label:t}]
+            return t?.id&&t.name?[{value:t.id,label:t.name,description:t.description??undefined}]:[]
+          })
+          models.push({model:m.model,label:m.displayName||m.model,efforts:[...new Set(efforts)],defaultEffort:m.defaultReasoningEffort||null,
+            tiers,modes,supportsPersonality:m.supportsPersonality===true})
+        }
+        cursor=result.nextCursor
+        if(seen.has(cursor))break
+        seen.add(cursor)
+      }while(cursor&&seen.size<6)
+      return models
+    }
+    let models
+    try{models=await catalog(modelProvider)}catch(error){
+      if(!modelProvider||!currentModel)throw error
+      models=[]
+    }
+    if(!models.length&&modelProvider&&currentModel){
+      const defaults=await catalog()
+      if(defaults.some(m=>m.model===currentModel))models=defaults
+    }
+    if(models.length){
+      bridge.models??=new Map()
+      if(bridge.models.size>=16)bridge.models.clear()
+      bridge.models.set(key,{until:Date.now()+30000,value:{models}})
+    }
+    return {models,settings:threadId?turnSettings(await client.getConversation(threadId)):undefined}
+  }
+  if(method==='setModel'){
+    const {threadId,model,effort,previousModel,previousEffort}=params
+    const read=async()=>(await client.sendRequest('thread/read',{threadId,includeTurns:false})).thread
+    let thread=await read()
+    const matches=t=>t.id===threadId&&(t.model??null)===previousModel&&(t.reasoningEffort??null)===previousEffort
+    if(!matches(thread))return {ok:false}
+    if(thread.status?.type==='notLoaded'){
+      thread=(await client.sendRequest('thread/resume',{threadId,excludeTurns:true})).thread
+      if(!matches(thread))return {ok:false}
+    }
+    const conversation=await client.getConversation(threadId)
+    if(params.settings){
+      const option=Object.keys(params.settings)[0]
+      const value=params.settings[option]
+      if(!conversation||turnSettings(conversation)?.[option]!==params.previousValue)return {ok:false}
+      const update=option==='interactionMode'?{collaborationMode:{mode:value,settings:{
+        model,reasoning_effort:effort,developer_instructions:null
+      }}}:{[option]:value}
+      const applied=await client.updateThreadSettingsForNextTurn(threadId,update,{ifModelEquals:previousModel,ifEffortEquals:conversation.latestReasoningEffort})
+      if(!applied)return {ok:false}
+      for(const delay of [0,60,150,350,750]){
+        if(delay)await new Promise(done=>setTimeout(done,delay))
+        const live=await client.getConversation(threadId)
+        const settings=turnSettings(live)
+        if(!live||live.latestModel!==conversation.latestModel||live.cwd!==conversation.cwd)return {ok:false}
+        if(settings?.[option]===value)return {ok:true,model,effort,settings}
+        if(settings?.[option]!==params.previousValue)break
+      }
+      return {ok:false}
+    }
+    const change={model,...(effort?{effort}:{})}
+    if(conversation){
+      if((conversation.latestModel??null)!==previousModel||(conversation.latestReasoningEffort??null)!==previousEffort)return {ok:false}
+      const applied=await client.updateThreadSettingsForNextTurn(threadId,change,{ifModelEquals:conversation.latestModel,ifEffortEquals:conversation.latestReasoningEffort})
+      if(!applied)return {ok:false}
+    }else{
+      await client.sendRequest('thread/settings/update',{threadId,...change})
+    }
+    for(const delay of [0,60,150,350,750]){
+      if(delay)await new Promise(done=>setTimeout(done,delay))
+      const after=await read()
+      if(after?.id!==threadId||after.cwd!==thread.cwd||after.archived)break
+      if(after.model===model&&(!effort||after.reasoningEffort===effort))return {ok:true,model:after.model,effort:after.reasoningEffort??null}
+      if(!matches(after))break
+    }
+    return {ok:false}
+  }
+  if(method==='rename'){
+    const {threadId,title,previous}=params
+    const read=async()=>(await client.sendRequest('thread/read',{threadId,includeTurns:false})).thread
+    const current=await read()
+    if(current.name&&current.name!==previous)return {status:'stale'}
+    const c=await client.getConversation(threadId)
+    if(c?.title&&c.title!==previous)return {status:'stale'}
+    const ok=await client.setThreadTitle(threadId,title,{source:'manual',requireAcknowledgement:true,...(c?{expectedTitle:c.title}:{})})
+    const after=await read()
+    return {status:after.name===title?'ok':ok===false?'stale':'unknown'}
   }
   if(method==='thread/loaded/list'){
     try {
