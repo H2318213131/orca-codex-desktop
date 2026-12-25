@@ -86,14 +86,14 @@ const diagnoses: Record<string, string> = {
   notInstalled: "没有找到受支持的 Codex Desktop。请检查此 Windows 用户安装的官方商店版。",
   launchFailed: "Windows 未能启动官方应用。请检查商店应用和脚本运行策略。",
   portConflict: "本机 19643 端口已被占用，未能验证为官方 Codex。插件不会结束其他进程。",
-  timeout: "Codex 还没有就绪。请查看官方窗口，等首页打开后再检查。",
+  timeout: "连接 Codex 超时。等主页打开后重新检查。",
   cancelled: "连接检查已取消。",
   badHome: "请在插件设置中核对 Codex 数据目录。",
   unsupported: "需要 Windows 上的 Orca 桌面应用。",
   unverified:
     "端口有响应，但未能核验官方应用或建立连接。请检查端口占用及应用版本，不要连接其他程序。",
   noIndex: "已连接桌面应用，但找不到可用的会话索引。请检查插件设置中的 Codex 数据目录。",
-  incompatible: "已连接，项目接口暂不可用。请等桌面首页加载完再试，或检查版本兼容性。",
+  incompatible: "已检测到 Codex，暂时无法读取会话。等主页加载完再试，仍失败时请检查插件与 Codex 的版本兼容性。",
 };
 function activity(state?: string) {
   return state === "waiting" ? "等待回答" : state === "permission" ? "等待审批" : "进行中";

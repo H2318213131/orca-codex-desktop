@@ -1,9 +1,12 @@
 export const resolveDesktop = String.raw`(async function nativeClient() {
   for (const script of document.scripts) {
-    if (!/\/assets\/\d+\.[a-f\d]+\.js$/.test(script.src)) continue
+    if (!/^app:\/\/-\/assets\/\d+\.[a-f\d]+\.js$/.test(script.src)) continue
     const runtime = (await import(script.src)).__webpack_require__
-    const atom = runtime?.c?.Dgwo?.exports?.p
-    if (!atom || !String(runtime.m.Dgwo).includes('AppServerManager RPC is unavailable')) continue
+    const managers = ['Dgwo', 'tR6j'].filter(id =>
+      runtime?.c?.[id]?.exports?.p && String(runtime.m?.[id]).includes('AppServerManager RPC is unavailable'))
+    if (managers.length !== 1) continue
+    const managerId = managers[0]
+    const atom = runtime.c[managerId].exports.p
 
     const stack = [window.__codexRoot?._internalRoot?.current]
     for (let count = 0; stack.length && count < 4096; count++) {
@@ -23,7 +26,7 @@ export const resolveDesktop = String.raw`(async function nativeClient() {
         }
         if (typeof manager?.forHost === 'function') {
           const client = manager.forHost('local')
-          if (typeof client?.sendRequest === 'function') return {client,queries:scope.queryClient,scope,runtime}
+          if (typeof client?.sendRequest === 'function') return {client,queries:scope.queryClient,scope,runtime,managerId}
         }
       }
     }
@@ -34,7 +37,12 @@ export const resolveDesktop = String.raw`(async function nativeClient() {
 export const invokeDesktop = `async function(bridge, method, params) {
   const {client,queries}=bridge
   const modules=bridge.runtime?.c
-  const compactNames=!!modules?.ndjw?.exports?.G && !!modules?.Wbxh?.exports?.M &&
+  // Select one known Desktop module family. Never retry a write with a different family.
+  const desktop1218=bridge.managerId==='tR6j'
+  const desktopIds=desktop1218?
+    {state:'UDwz',projects:'wEbs',services:'J3me',pins:'Iyi6'}:
+    {state:'Wbxh',projects:'ndjw',services:'GaA7',pins:'TjTj'}
+  const compactNames=desktop1218||!!modules?.ndjw?.exports?.G && !!modules?.Wbxh?.exports?.M &&
     typeof modules?.Wbxh?.exports?.F==='function' && !modules.ndjw.exports.Gv
   const names=compactNames?
     {projectState:'M',projects:'G',readState:'F',create:'N',pins:'S'}:
@@ -58,7 +66,7 @@ export const invokeDesktop = `async function(bridge, method, params) {
   const pinModule=id=>bridge.runtime?.c?.[id]?.exports
   const localPins=data=>data?.threadIdsByHostId==null?data?.threadIds:data.threadIdsByHostId.local??[]
   const pinnedTabs=()=>{
-    const tabs=pinModule('TjTj')
+    const tabs=pinModule(desktopIds.pins)
     const visible=tabs?.[names.pins]
     if(!visible)return
     return bridge.scope.get(visible).filter(t=>t.hostId==='local'&&t.tabKind==='local-side-chat'&&
@@ -86,8 +94,9 @@ export const invokeDesktop = `async function(bridge, method, params) {
   const createChat=async target=>{
     const {scope,runtime}=bridge
     // Desktop 26.1215 moved the shared creator. Resolve it before any write.
-    const modern=compactNames&&!runtime.m.eYlV&&(runtime.m.A8df||hasChunk(632354))
-    const creator=modern?await desktopModule('A8df',[992177,632354]):
+    const modern=desktop1218||compactNames&&!runtime.m.eYlV&&(runtime.m.A8df||hasChunk(632354))
+    const creator=desktop1218?await desktopModule('efTH',[]):
+      modern?await desktopModule('A8df',[992177,632354]):
       await desktopModule('eYlV',compactNames?[17382]:[355475,325804])
     const create=creator?.[names.create]
     if(typeof create!=='function'||modern&&
@@ -110,8 +119,8 @@ export const invokeDesktop = `async function(bridge, method, params) {
   if(['projects','createChat'].includes(method)){
     const {scope,runtime}=bridge
     const mod=id=>runtime.c[id]?.exports
-    const settings=mod('Wbxh'),atoms=mod('ndjw')
-    const service=mod('GaA7')?.appServices?.projects
+    const settings=mod(desktopIds.state),atoms=mod(desktopIds.projects)
+    const service=mod(desktopIds.services)?.appServices?.projects
     const state=key=>queries?.getQueryState?.(['vscode','get-global-state',JSON.stringify({key})])
     const projects=()=>{
       const current=state('local-projects')

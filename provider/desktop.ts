@@ -2,7 +2,12 @@ import { homedir } from "node:os";
 import { join, isAbsolute, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { connect as connectSocket } from "node:net";
-import { acquireDesktopPeer, openPeer, type DesktopPeer } from "./bridge/connection.ts";
+import {
+  acquireDesktopPeer,
+  DesktopConnectionError,
+  openPeer,
+  type DesktopPeer,
+} from "./bridge/connection.ts";
 import { appendDesktopSides, listSideChats } from "./bridge/sides.ts";
 import { localCodexRoot, unhandledCodexCommand } from "./bridge/files.ts";
 import { desktopCatalog } from "./bridge/catalog.ts";
@@ -114,12 +119,28 @@ export function desktop(verifier: string, configuredHome = "") {
   }
   async function diagnose() {
     if (!(await listening())) return "noListener";
-    const peer = await openPeer(verifier, port).catch(() => null);
-    if (!peer) return "unverified";
+    let peer: DesktopPeer;
+    try {
+      peer = await connect();
+    } catch (error) {
+      return error instanceof DesktopConnectionError ? error.state : "unverified";
+    }
     try {
       const index = await desktopCatalog(home).catch(() => null);
       if (!index) return "noIndex";
-      return index.withProjects(await peer.call("projects", {})) ? "ready" : "incompatible";
+      if (!index.withProjects(await peer.call("projects", {}))) return "incompatible";
+      const sample = index.rows.find((row) => uuid.test(row.id));
+      if (sample) {
+        const result = await peer.call("thread/list", {
+          currentAccountOnly: true,
+          includedThreadIds: [sample.id],
+          archived: false,
+          modelProviders: [],
+          limit: 1,
+        });
+        if (!Array.isArray(result.data)) return "incompatible";
+      }
+      return "ready";
     } catch {
       return "incompatible";
     } finally {

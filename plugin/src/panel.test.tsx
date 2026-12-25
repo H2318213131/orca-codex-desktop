@@ -367,3 +367,22 @@ test("ordinary mode explains why, and explicit reconnect restores the catalog", 
   assert.deepEqual(actions, [{ kind: "list" }, { kind: "connect" }]);
   assert.deepEqual(panel.errors, []);
 });
+
+test("a changed Desktop interface can recover through a read-only directory check", async () => {
+  const actions: Action[] = [];
+  panel = await mount(ui, {
+    host: mockHost({
+      requests: {
+        desktop: (a: Action) => {
+          actions.push(a);
+          return actions.length === 1 ? { diagnostic: "incompatible" } : data;
+        },
+      },
+    }),
+  });
+  assert.ok(panel.find({ text: /已检测到 Codex/ }));
+  await panel.press({ text: "重新检查" });
+  assert.ok(panel.find({ testId: "t" }));
+  assert.deepEqual(actions, [{ kind: "list" }, { kind: "list" }]);
+  assert.deepEqual(panel.errors, []);
+});

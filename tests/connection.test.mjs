@@ -112,6 +112,23 @@ test("a newly started client can expose its port before its catalog without anot
   app.stop();
 });
 
+test("a live port never counts as a readable directory or triggers a second launch", async () => {
+  const sequence = ["incompatible", "noIndex", "ready"];
+  const warming = harness({ diagnose: async () => sequence.shift() });
+  assert.equal(await warming.link.pending(), "ready");
+  assert.deepEqual(warming.checks, []);
+  assert.deepEqual(warming.alerts, []);
+  warming.stop();
+
+  const broken = harness({ state: "incompatible" });
+  assert.equal(await broken.link.pending(), "incompatible");
+  assert.equal(broken.states.at(-1).visible, true);
+  assert.equal(broken.alerts.length, 1);
+  assert.deepEqual(await broken.invoke({ kind: "connect" }), { diagnostic: "incompatible" });
+  assert.deepEqual(broken.checks, []);
+  broken.stop();
+});
+
 test("a cold panel, an automatic check and a status click share one connection attempt", async () => {
   const app = harness({ windows: "ready" });
   const [state, list] = await Promise.all([

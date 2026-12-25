@@ -2,7 +2,7 @@
 
 <p align="center"><strong>Orca 与 Codex Desktop 共享会话。</strong>在一端开始对话，换到另一端接着聊。</p>
 <p align="center">
-  <strong><a href="https://github.com/H2318213131/orca-codex-desktop/releases/download/v0.4.0/codex-desktop-bridge-0.4.0.zip">下载 Windows 插件 0.4.0</a></strong>
+  <strong><a href="https://github.com/H2318213131/orca-codex-desktop/releases/download/v0.4.1/codex-desktop-bridge-0.4.1.zip">下载 Windows 插件 0.4.1</a></strong>
   · <a href="https://github.com/H2318213131/orca-codex-desktop/releases/latest">最新 Release</a>
   · <a href="plugin/README.md">安装与排查</a>
 </p>
@@ -24,7 +24,7 @@
 
 已有 Windows 商店版 Codex Desktop 和 Orca 桌面版 1.4.295 或更新版本即可。无需另装 Python、Node.js 或 Codex CLI。
 
-1. 打开 [Releases](https://github.com/H2318213131/orca-codex-desktop/releases/latest)，下载 Assets 里的 **codex-desktop-bridge-0.4.0.zip** 并解压。GitHub 的 Source code 是开发源码。
+1. 打开 [Releases](https://github.com/H2318213131/orca-codex-desktop/releases/latest)，下载 Assets 里的 **codex-desktop-bridge-0.4.1.zip** 并解压。GitHub 的 Source code 是开发源码。
 2. 在 Orca 选择 **插件 → 添加插件 → 从文件夹**，选择直接包含 `orca-plugin.json` 的文件夹，核对来源和权限后启用。
 3. 打开 **Codex Desktop** 面板。会话目录自动加载，点进会话后才读取最近的文字。要回复或新建聊天，在插件设置里打开「允许在独立面板发送消息」。
 
@@ -35,6 +35,7 @@
 | Codex 未运行 | 自动启动官方应用的本机调试模式。 |
 | 已能安全连接 | 复用现有进程，收起状态栏提示。 |
 | Codex 正在普通模式运行 | 在状态栏和桌面提醒。保存工作，从托盘退出 Codex，再点「启动并连接」。 |
+| Codex 已启动但读不到会话 | 提示检查目录或版本兼容性。等主页加载完，点「重新检查」。 |
 | 应用缺失、端口冲突或无法核验身份 | 停止连接并提示原因，保留已有窗口。 |
 
 <p align="center">

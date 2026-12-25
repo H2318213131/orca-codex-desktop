@@ -8,7 +8,7 @@
 2. [连接控制器](../plugin/worker/connection.mjs) 先核对桌面宿主和设置。连接可用就直接复用。启动检查、首次打开面板和状态栏重试共用同一项在途请求。关闭自动启动或停用插件会撤销在途的启动请求。
 3. [启动脚本](../plugin/scripts/native-codex/startup.ps1) 检查当前用户的 Windows 商店包和主进程。若多个入口使用同一程序，只接受唯一注册 `codex` 协议的入口。普通进程、端口冲突或身份不明确时保留现场。
 4. 只有确认应用没有运行时才使用 Windows 的 [ActivateApplication](https://learn.microsoft.com/en-us/windows/win32/api/shobjidl_core/nf-shobjidl_core-iapplicationactivationmanager-activateapplication) 启动注册的官方应用。使用固定的本机地址和端口。启动前重新核对状态，用同一 Windows 会话中的互斥锁防止并发启动。确认后等待原进程就绪，超时不会再次启动。
-5. [连接模块](../provider/bridge/connection.ts) 复核监听地址、进程归属和连接对端。只选择唯一的主窗口。独立窗口和桌宠不充当主窗口。检查窗口和索引时不打开任何会话。
+5. [连接模块](../provider/bridge/connection.ts) 复核监听地址、进程归属和连接对端。只选择唯一的主窗口。独立窗口和桌宠不充当主窗口。检查项目目录时，若索引中有可用的会话编号，还会用一个编号核对当前账号的列表接口，不打开会话或请求正文。
 6. 连接异常会在 Orca 状态栏显示。启动时的告警还会尝试通过 Orca 原生通知送达，遵守当前通知设置。状态栏和面板操作可主动重试。
 
 ## 会话及权限
@@ -17,7 +17,7 @@
 | --- | --- |
 | [目录](../provider/bridge/catalog.ts) · [只读快照](../provider/bridge/snapshot.ts) | 读取本机目录索引和特定布局键，合并已提交的 SQLite WAL。只在进程内存里查询快照。 |
 | [会话](../provider/bridge/threads.ts) · [侧聊](../provider/bridge/sides.ts) | 仅列出当前账号在官方应用可见的会话。对照工作目录和父子关系。不会按标题相似度猜测会话。 |
-| [桌面调用](../provider/bridge/page.ts) | 只提供面板用到的目录、会话、近期文字和发送操作。识别 26.1215 的新建入口，无法识别时停止。 |
+| [桌面调用](../provider/bridge/page.ts) | 只提供面板用到的目录、会话、近期文字和发送操作。按同一个已核验的版本选择会话服务、项目和创建入口。识别失败时停止，写入结果不明时不换入口重发。 |
 | [文字发送](../provider/bridge/send.ts) | 发出前复核开关、项目版本、会话状态及工作目录。保存本机请求回执，结果不明时不重发，不把指令当普通输入发送。 |
 | [Skydive](../plugin/worker/skydive.mjs) | 单独的设置和显式连接。打开插件、读取会话和普通发送都不触发 UAC。只允许专用助手连接通过身份核验的签名进程，拒绝不匹配的工作进程。 |
 
@@ -28,6 +28,6 @@
 - 面板使用 Orca 清单 v2 和组件 API。状态栏、通知、设置与面板依照 [Orca 插件文档](https://orca.dev/docs/plugins/overview) 和 [v1.4.295](https://github.com/stablyai/orca/tree/v1.4.295) 验证。更新的 Orca 可能采用独立的运行时进程，Skydive 身份验证不通过时会保持不可用。
 - 连接、索引、侧聊和发送来自本仓库 0.3.0 的适配实现，保留实际使用的接口，已独立于 Orca 整体构建。部分逻辑沿用上游 Orca 的并发读取和运行时处理，遵循 [MIT 许可](../LICENSE)。
 - `plugin/runtime/provider.cjs` 由 [独立入口](../provider/desktop.ts) 生成。打包依赖和许可证见 [NOTICE](../plugin/runtime/NOTICE.txt)。
-- 兼容性核验使用 Windows 商店版 Codex Desktop 26.1215.5372.0。先前 0.1 和 0.2 的新建入口已过时，0.2 还会将双入口商店包误判为无法识别。本次移除仓库内的历史安装包，保留 Git 历史。
+- 0.4.1 在 Windows 商店版 Codex Desktop 26.1218.6710.0 上核验了目录和新建会话。保留 26.1215 的适配并以模拟数据回归。
 
 [安装和排查](../plugin/README.md) · [开发与验证](verification.md)

@@ -33,7 +33,7 @@ orca plugin test plugin --json
 node node_modules/typescript/bin/tsc -p plugin --noEmit
 ```
 
-检查面板首次打开只加载目录，普通模式给出明确提示，点「启动并连接」可以恢复，已发出的消息不会因重连而重复提交。用合成数据核对等待状态、最近和置顶、上下文、Markdown、侧聊，以及独立的 Skydive 授权。截图只使用 [模拟场景](../plugin/src/panel.check.ts)。
+检查面板首次打开只加载目录，普通模式给出明确提示，点「启动并连接」可以恢复，已发出的消息不会因重连而重复提交。用合成数据核对等待状态、最近和置顶、上下文、Markdown、侧聊，以及独立的 Skydive 授权。截图和完整面板检查报告只使用 [模拟场景](../plugin/src/panel.check.ts)。真实目录检查只记录数量和结果，不保留项目名、标题和会话编号。
 
 ## 打包和验收
 

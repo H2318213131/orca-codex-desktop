@@ -4,7 +4,7 @@
   "id": "codex-desktop-bridge",
   "name": "Codex Desktop",
   "description": "在 Orca 中查看和继续本机 Codex 会话。启用时检查连接，默认仅在 Codex 未运行时启动本机调试。发送和 Skydive 单独授权。",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "engines": { "orca": ">=1.4.295" },
   "pluginApi": 1,
   "main": "worker/main.mjs",

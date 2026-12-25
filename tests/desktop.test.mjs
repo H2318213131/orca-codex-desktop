@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { invokeDesktop } from "../provider/bridge/page.ts";
+import { invokeDesktop, resolveDesktop } from "../provider/bridge/page.ts";
 import { desktopPageEndpoint } from "../provider/bridge/endpoint.ts";
 import { startChat } from "../provider/bridge/send.ts";
 import { liveProjectLayout } from "../provider/bridge/catalog.ts";
@@ -92,6 +92,53 @@ function modern() {
     },
   };
 }
+
+test("26.1218 resolves the local manager, project and tab together and rejects mixed owners", async () => {
+  const c = modern();
+  const atom = {};
+  const tabs = {};
+  const client = { sendRequest() {} };
+  const scope = {
+    node: {},
+    queryClient: c.queries,
+    get(key) {
+      if (key === atom) return { forHost: (host) => (host === "local" ? client : null) };
+      if (key === tabs)
+        return [{ tabId: "sidechat:side", tabKind: "local-side-chat", hostId: "local", threadId: "parent" }];
+      throw Error("unexpected atom");
+    },
+  };
+  const entry = { exports: { p: atom } };
+  const marker = () => "AppServerManager RPC is unavailable";
+  const registry = { tR6j: entry, J3me: c.runtime.c.GaA7, Iyi6: { exports: { S: tabs } } };
+  const runtime = Object.assign((id) => {
+    assert.equal(id, "efTH");
+    return c.runtime();
+  }, { c: registry, m: { tR6j: marker, efTH: true } });
+  const resolve = Function(
+    "window", "document", "load",
+    "return (" + resolveDesktop.replace("import(script.src)", "load(script.src)") + ")()",
+  );
+  const connect = () => resolve(
+    { __codexRoot: { _internalRoot: { current: { memoizedState: { memoizedState: scope } } } } },
+    { scripts: [{ src: "app://-/assets/123.abc.js" }] },
+    async () => ({ __webpack_require__: runtime }),
+  );
+  const bridge = await connect();
+  assert.equal(bridge.client, client);
+  const list = await call(bridge, "projects", {});
+  assert.equal(list.pinnedSides[0].id, "side");
+  assert.ok(list.rows[0].revision);
+  const result = await call(bridge, "createChat", { kind: "createProjectlessChat", text: "test" });
+  assert.equal(result.status, "ok");
+  assert.deepEqual(c.targets, [{ type: "projectless" }]);
+  registry.Dgwo = entry;
+  runtime.m.Dgwo = marker;
+  await assert.rejects(connect(), /unavailable/);
+  delete registry.tR6j;
+  runtime.m.Dgwo = () => "unrelated module";
+  await assert.rejects(connect(), /unavailable/);
+});
 
 test("cold and preloaded creation preserve the official target and never retry a failed write", async () => {
   const c = modern();

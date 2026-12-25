@@ -17,7 +17,7 @@ const descriptions = {
   launchFailed: ["启动失败", "Windows 未能启动官方应用，请检查商店应用和脚本运行策略。"],
   timeout: ["等待超时", "请查看 Codex 窗口，等首页加载完成后再点状态栏检查。"],
   noIndex: ["目录未就绪", "请确认官方应用已加载会话，并核对插件中的 Codex 数据目录。"],
-  incompatible: ["接口未就绪", "请等待官方首页加载完成，检查应用与插件版本。"],
+  incompatible: ["会话目录不可用", "已检测到 Codex。等主页加载完再试，仍失败时请检查插件与 Codex 的版本兼容性。"],
   badHome: ["数据目录无效", "请检查插件中的 Codex 数据目录，或留空使用默认目录。"],
   unsupported: ["不支持", "此插件需要 Windows 和官方商店版 Codex Desktop。"],
 };
@@ -73,22 +73,24 @@ export function connectionController(orca, diagnose, windows = localWindows, pau
       if (signal.aborted) return "cancelled";
       state = await diagnose();
       if (signal.aborted) return "cancelled";
-      if (state === "noListener" || state === "unverified") {
+      const checkProcess = state === "noListener" || state === "unverified";
+      if (checkProcess) {
         // A failed identity check must never be a reason to launch a second copy.
         const launch = state === "noListener" && (auto || mode === "connect");
         if (launch) await update({ ...checking, text: "Codex · 正在连接" });
         if (signal.aborted) return "cancelled";
         state = await windows(launch, signal);
-        // The local listener can be ready well before the Desktop window and project index.
-        if (state === "ready") {
-          const until = Date.now() + 24000;
-          for (const ms of [0, 750, 1500, 3000, 5000]) {
-            if (signal.aborted || Date.now() > until) break;
-            if (ms) await pause(ms, undefined, { signal });
-            if (signal.aborted) break;
-            state = await diagnose();
-            if (!["unverified", "incompatible", "noIndex"].includes(state)) break;
-          }
+      }
+      // An existing listener can precede the Desktop window and project index, too.
+      const loading = state === "incompatible" || state === "noIndex";
+      if ((checkProcess && state === "ready") || (loading && mode === "startup")) {
+        const until = Date.now() + 24000;
+        for (const ms of checkProcess ? [0, 750, 1500, 3000, 5000] : [750, 1500]) {
+          if (signal.aborted || Date.now() > until) break;
+          if (ms) await pause(ms, undefined, { signal });
+          if (signal.aborted) break;
+          state = await diagnose();
+          if (!["unverified", "incompatible", "noIndex"].includes(state)) break;
         }
       }
     } catch (e) {

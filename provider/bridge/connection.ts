@@ -22,6 +22,13 @@ export type Call = (
   params: Record<string, unknown>,
 ) => Promise<Record<string, unknown>>;
 export type DesktopPeer = { call: Call; close: () => void };
+export class DesktopConnectionError extends Error {
+  readonly state: "incompatible" | "timeout";
+  constructor(state: "incompatible" | "timeout") {
+    super(state);
+    this.state = state;
+  }
+}
 
 export async function openPeer(verifier: string, port: number) {
   if (process.platform !== "win32" || port !== 19643) {
@@ -49,12 +56,12 @@ export async function openPeer(verifier: string, port: number) {
       env: Object.fromEntries(
         Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "psmodulepath"),
       ),
-      timeoutMs: 16000,
+      timeoutMs: 30000,
       maxOutputBytes: 4096,
     });
+    if (proof.timedOut) throw new DesktopConnectionError("timeout");
     if (
       proof.code !== 0 ||
-      proof.timedOut ||
       proof.outputTruncated ||
       socket.destroyed ||
       !JSON.parse(proof.stdout).pid
@@ -70,9 +77,12 @@ export async function openPeer(verifier: string, port: number) {
     });
     ws.on("error", () => {});
     await once(ws, "open");
-    return await connectRenderer(ws);
-  } catch {
+    return await connectRenderer(ws).catch(() => {
+      throw new DesktopConnectionError("incompatible");
+    });
+  } catch (error) {
     socket.destroy();
+    if (error instanceof DesktopConnectionError) throw error;
     throw unavailable();
   }
 }

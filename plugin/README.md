@@ -1,13 +1,13 @@
-# Codex Desktop for Orca · 0.4.0
+# Codex Desktop for Orca · 0.4.1
 
 在 Windows 版 Orca 的侧栏查看本机 Codex Desktop 的项目、置顶、最近、侧聊和用量。启用后插件自动检查连接，打开面板就能读取目录。只有选中会话时才读取最近的文字。无需另外安装 Python、Node.js 或 Codex CLI。
 
 ## 安装
 
 1. 准备 Windows 商店版 Codex Desktop 和 Windows 桌面版 Orca 1.4.295 或更高版本。首次使用 Codex 时，先在官方应用中完成登录。插件不处理账号登录。
-2. 从 [GitHub Releases](https://github.com/H2318213131/orca-codex-desktop/releases/latest) 下载 `codex-desktop-bridge-0.4.0.zip` 并解压。安装包在 Assets 里，GitHub 自动生成的 Source code 是开发源码。
+2. 从 [GitHub Releases](https://github.com/H2318213131/orca-codex-desktop/releases/latest) 下载 `codex-desktop-bridge-0.4.1.zip` 并解压。安装包在 Assets 里，GitHub 自动生成的 Source code 是开发源码。
 3. 在 Orca 选择 **插件 → 添加插件 → 从文件夹**，选择或粘贴直接包含 `orca-plugin.json` 的 `codex-desktop-bridge` 文件夹。请勿选择 ZIP 或它的上级文件夹。
-4. 核对来源、可信 Worker 和权限后启用，打开 **Codex Desktop** 面板。若装过开发目录，请先移除同名的开发项。升级需要重新确认新增的通知权限。
+4. 核对来源、可信 Worker 和权限后启用，打开 **Codex Desktop** 面板。若装过开发目录，请先移除同名的开发项。0.4.1 沿用 0.4.0 的权限。
 
 ## 启动后会发生什么
 
@@ -17,6 +17,7 @@
 | Codex 已可连接 | 直接复用已有进程。状态栏提示会自动收起。 |
 | 提示「需退出普通模式」 | 保存工作，等当前任务结束，从系统托盘退出 Codex，再点状态栏的 Codex 或面板的「启动并连接」。只关闭主窗口可能仍有托盘进程。 |
 | 提示「端口占用」 | 插件无法核验本机端口归属，停止连接。检查端口冲突，不要强制退出陌生进程。 |
+| 提示「会话目录不可用」 | 已检测到 Codex。等主页加载完，点「重新检查」。若刚更新过官方应用，请检查是否有新版插件。 |
 | 提示「目录未就绪」 | 等官方应用显示首页，确认账号可用，再点「重新检查」。若你设置了 `CODEX_HOME`，在插件设置中填写同一个本机数据目录，例如 `D:\开发数据\Codex`。留空将使用当前用户的 `.codex`。 |
 | 没有找到应用、启动失败或超时 | 检查商店版安装状态、系统脚本策略和官方窗口。保留系统安全设置。状态栏及面板可重试。 |
 
