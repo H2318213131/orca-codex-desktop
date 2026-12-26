@@ -8,6 +8,7 @@ import type { Call, DesktopPeer } from "./connection.ts";
 const permission = z.strictObject({
   revision: z.string().regex(/^[a-f0-9]{64}$/),
   busy: z.boolean(),
+  active: z.boolean().optional(),
   current: z.string().max(108),
   choices: z.array(z.string().min(1).max(108)).max(1000),
 });
@@ -108,7 +109,7 @@ async function readOptions(home: string, id: string, call: Call) {
   const title = str(thread.name);
   const revision = createHash("sha256")
     .update(
-      JSON.stringify([
+      JSON.stringify(priv?.active ? [id,thread.cwd,thread.attachedToThreadId,priv] : [
         id,
         thread.cwd,
         thread.updatedAt,
@@ -125,7 +126,8 @@ async function readOptions(home: string, id: string, call: Call) {
     )
     .digest("hex");
   const fresh = await verify(home, id, call);
-  if (fresh.thread?.cwd !== thread.cwd || fresh.thread.updatedAt !== thread.updatedAt)
+  const active = status.type === "active" && fresh.status.type === "active" && priv?.active === true;
+  if (fresh.thread?.cwd !== thread.cwd || (!active && fresh.thread.updatedAt !== thread.updatedAt))
     throw Error("stale");
   const busy = status.type === "active" || fresh.status.type === "active" || priv?.busy === true;
   return {
@@ -141,7 +143,7 @@ async function readOptions(home: string, id: string, call: Call) {
       pinned,
       controls,
       name: title.slice(0, 60),
-      permission: priv ? { current: priv.current, choices: priv.choices } : undefined,
+      permission: priv ? { current: priv.current, choices: priv.choices, active, busy: priv.busy || (busy && !active) } : undefined,
     },
     priv,
   };
@@ -152,7 +154,14 @@ export function sessionTools({ home, connect }: Config) {
     async inspect(id: string, section: string) {
       const peer = await connect();
       try {
-        if (section === "options") return { menu: (await readOptions(home, id, peer.call)).menu };
+        if (section === "options") {
+          // The first turn can start before the chat appears in the current account index.
+          const options = await readOptions(home, id, peer.call).catch(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 750));
+            return readOptions(home, id, peer.call);
+          });
+          return { menu: options.menu };
+        }
         const before = await verify(home, id, peer.call);
         let lines: string[];
         if (section === "status") {
@@ -187,7 +196,7 @@ export function sessionTools({ home, connect }: Config) {
           peer.call,
         );
         if (menu.revision !== action.revision) return { status: "stale" };
-        if (menu.busy) return { status: "busy" };
+        if (menu.busy && (option !== "permission" || menu.permission?.busy !== false)) return { status: "busy" };
         const write: Call = async (method, params) => {
           if (!(await allowed())) return { status: "cancelled" };
           attempted = true;

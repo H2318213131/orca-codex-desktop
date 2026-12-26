@@ -18,7 +18,7 @@
 | [目录](../provider/bridge/catalog.ts) · [只读快照](../provider/bridge/snapshot.ts) | 读取本机目录索引和特定布局键，合并已提交的 SQLite WAL。只在进程内存里查询快照。 |
 | [会话](../provider/bridge/threads.ts) · [侧聊](../provider/bridge/sides.ts) | 仅列出当前账号在官方应用可见的会话。对照工作目录和父子关系。不会按标题相似度猜测会话。 |
 | [桌面调用](../provider/bridge/page.ts) | 按已核验的版本选择会话服务、项目和创建入口，识别失败时停止，写入结果不明时不换入口重发。 |
-| [会话设置](../provider/bridge/session.ts) · [权限](../provider/bridge/permissions.ts) | 在官方窗口中按项目策略和模型计算候选项。只允许当前已打开的会话，一次确认对应一个版本。设置变化、停用或切换目标会使旧确认失效。返回慢时只重试读取。 |
+| [会话设置](../provider/bridge/session.ts) · [权限](../provider/bridge/permissions.ts) | 在官方窗口中按项目策略和模型计算候选项。权限确认与当前会话、回合、策略和权限快照绑定。运行中向官方入口传入当前回合编号，输出进度变化不会使菜单失效，换回合后旧确认失效。设置变化、停用或切换目标会使旧确认失效。返回慢时只重试读取。 |
 | [MCP 状态](../provider/bridge/mcp.ts) · [额度](../provider/bridge/quota.ts) | 用户打开时才读取。MCP 列表仅传递名称、工具数量和失败标记。额度只显示官方报告的值，没有兑换、登录或账单操作。 |
 | [文字发送](../provider/bridge/send.ts) | 发出前复核开关、项目版本、会话状态及工作目录。保存本机请求回执，结果不明时不重发，不把指令当普通输入发送。 |
 | [Skydive](../plugin/worker/skydive.mjs) | 单独的设置和显式连接。打开插件、读取会话和普通发送都不触发 UAC。只允许专用助手连接通过身份核验的签名进程，拒绝不匹配的工作进程。 |

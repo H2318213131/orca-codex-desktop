@@ -103,11 +103,21 @@ export const desktopPermissions = String.raw`
     const fields=s=>[s.model,s.activePermissionProfile?.id??s.permissions,s.sandboxPolicy,s.approvalPolicy,s.approvalsReviewer]
     const selected=identify(current)
     if(!selected||!current.sandboxPolicy||!current.approvalPolicy||!current.approvalsReviewer)return unavailable
-    const fingerprint=JSON.stringify([threadId,cwd,parent,thread.updatedAt,fields(current),[...choices],listed.defaultProfileId])
+    const runningTurn=async t=>{
+      if(t.status?.type!=='active'||!Array.isArray(t.status.activeFlags)||t.status.activeFlags.length)return null
+      const {data}=await client.sendRequest('thread/turns/list',{threadId,sortDirection:'desc',limit:1,itemsView:'summary'})
+      const turn=data?.[0]
+      if(turn?.status!=='inProgress'||typeof turn.id!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(turn.id))return null
+      if(turn.items?.some(item=>item.type==='contextCompaction'&&item.status!=='completed'))return null
+      return turn.id
+    }
+    const turnId=await runningTurn(thread)
+    const fingerprint=JSON.stringify([threadId,cwd,parent,turnId?['active',turnId]:['idle',thread.updatedAt],fields(current),[...choices],listed.defaultProfileId])
     const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(fingerprint))
     const revision=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')
-    const inUse=(t,c)=>t.status?.type!=='idle'||!!t.status.activeFlags?.length||!!c.requests?.length
-    if(!writing)return {status:'ok',permission:{revision,current:selected,choices:[...choices.keys()],busy:inUse(thread,chat)}}
+    const inUse=(t,c)=>t.status?.type!==(turnId?'active':'idle')||!!t.status.activeFlags?.length||!!c.requests?.length||
+      !!(turnId&&c.latestTurnId&&c.latestTurnId!==turnId)
+    if(!writing)return {status:'ok',permission:{revision,current:selected,choices:[...choices.keys()],busy:inUse(thread,chat),active:!!turnId}}
     if(change.revision!==revision||change.confirmed!==true||!choices.has(change.value)||change.value===selected)return stale
     if(inUse(thread,chat))return busy
     const queue=await client.sendRequest('thread/queue/list',{threadId})
@@ -115,15 +125,17 @@ export const desktopPermissions = String.raw`
     if(!await visible())return unavailable
     const last=await read()
     const live=await client.getConversation(threadId)
-    if(!matches(last)||!valid(live)||last.updatedAt!==thread.updatedAt||last.model!==thread.model||
+    if(!matches(last)||!valid(live)||(!turnId&&last.updatedAt!==thread.updatedAt)||last.model!==thread.model||
       JSON.stringify(fields(live.latestThreadSettings))!==JSON.stringify(fields(current)))return stale
     if(inUse(last,live))return busy
+    if(turnId&&await runningTurn(last)!==turnId)return stale
     const {mode,patch}=choices.get(change.value)
     try{
       if(mode==='named'){
         await client.updateThreadSettingsForNextTurn(threadId,patch,{ifModelEquals:live.latestModel,ifEffortEquals:live.latestReasoningEffort})
       }else{
-        await client.updateThreadPermissions(threadId,patch)
+        if(turnId)await client.updateThreadPermissions(threadId,patch,turnId)
+        else await client.updateThreadPermissions(threadId,patch)
       }
       // The native setter can resolve before the thread settings event arrives. Only retry reads.
       for(const delay of [0,60,150,350,750]){
@@ -136,7 +148,13 @@ export const desktopPermissions = String.raw`
         const sameReviewer=next.approvalsReviewer===patch.approvalsReviewer||
           rules._K(next.approvalsReviewer)&&rules._K(patch.approvalsReviewer)
         if(mode!=='named'&&(!sameReviewer||JSON.stringify(next.approvalPolicy)!==JSON.stringify(patch.approvalPolicy)))continue
-        if(matches(await read())&&await visible())return {status:'ok'}
+        if(matches(await read())&&await visible()){
+          if(turnId&&patch.approvalsReviewer){
+            const turn=Object.values(after.turnHistory?.entitiesByKey??{}).find(t=>t?.turnId===turnId)
+            if(turn?.status==='inProgress'&&turn.appliedApprovalsReviewer===patch.approvalsReviewer)return {status:'ok',reviewerApplied:true}
+          }
+          return {status:'ok'}
+        }
         break
       }
     }catch{}

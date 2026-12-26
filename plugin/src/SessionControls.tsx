@@ -55,8 +55,9 @@ export function SessionControls({ chat, busy, run }: Props) {
   const readSection = (section: Section) => run({ kind: "inspect", id: chat.id, section });
   const locked = busy || !detail?.canManage || !!menu?.busy;
   const perm = menu?.permission;
+  const permissionLocked = busy || !detail?.canManage || !perm || !!perm.busy || (!!menu?.busy && !perm.active);
   const choose = (input: Picked) => {
-    if (!locked) set(pick, input);
+    if (input.option === "permission" ? !permissionLocked : !locked) set(pick, input);
   };
   return (
     <Stack gap="sm">
@@ -115,10 +116,10 @@ export function SessionControls({ chat, busy, run }: Props) {
               </Text>
             ) : menu.busy ? (
               <Text muted size="sm">
-                会话忙，空闲后请重新读取。
+                {perm?.active && !permissionLocked ? "本轮可能只更新审查方式，文件和命令权限从下一轮生效。" : "会话有待处理的请求，稍后请重新读取。"}
               </Text>
             ) : null}
-            {pending && !locked ? (
+            {pending && !(pending.option === "permission" ? permissionLocked : locked) ? (
               <Stack gap="sm">
                 <Text>{pending.label}</Text>
                 <Text size="sm" tone={pending.warning ? "warning" : "neutral"}>
@@ -156,7 +157,7 @@ export function SessionControls({ chat, busy, run }: Props) {
                       <Select
                         label="权限"
                         value={perm.current}
-                        disabled={locked}
+                        disabled={permissionLocked}
                         options={[...new Set([perm.current, ...perm.choices])].map((v) => ({
                           value: v,
                           label: label(v),

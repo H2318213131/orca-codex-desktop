@@ -4,7 +4,7 @@
   "id": "codex-desktop-bridge",
   "name": "Codex Desktop",
   "description": "Orca 与 Codex Desktop 共享会话。启动时检查连接，按需查看额度和工具状态。发送、更改会话设置与 Skydive 分别授权。",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "engines": { "orca": ">=1.4.295" },
   "pluginApi": 1,
   "main": "worker/main.mjs",

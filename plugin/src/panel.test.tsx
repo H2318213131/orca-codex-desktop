@@ -440,3 +440,34 @@ test("selecting a permission opens confirmation, cancellation and typed slash co
   assert.deepEqual(panel.errors, []);
   assert.deepEqual(panel.warnings, []);
 });
+
+test("an in-progress chat permits only explicit permission changes when the live menu allows them", async () => {
+  const calls: Action[] = [];
+  const menu = {
+    revision: "b".repeat(64), name: "Example", busy: true, pinned: false, attach: false, controls: [],
+    permission: { current: "workspace", choices: ["read-only", "workspace"], active: true, busy: false },
+  };
+  panel = await mount(ui, {
+    host: mockHost({
+      requests: {desktop: (action: Action) => {
+        calls.push(action);
+        if (action.kind === "list") return data;
+        if (action.kind === "read") return { enabled: true, active: true, partial: false, sides: [], messages: [] };
+        if (action.kind === "configure") return { updated: true };
+        return {menu,canManage:true};
+      }},
+    }),
+  });
+  await panel.press({testId:"t"});
+  await panel.press({text:"会话设置"});
+  assert.equal(panel.find({label:"权限"})?.disabled, false);
+  assert.ok(panel.find({text:/审查方式/}));
+  await panel.select({label:"权限"},"read-only");
+  assert.equal(calls.filter(c=>c.kind==="configure").length,0);
+  await panel.press({text:"确认更改"});
+  assert.deepEqual(calls.filter(c=>c.kind==="configure"),[{kind:"configure",id:"t",revision:menu.revision,option:"permission",value:"read-only",confirmed:true}]);
+  menu.permission.busy=true;
+  await panel.press({text:"会话设置"});
+  assert.equal(panel.find({label:"权限"})?.disabled,true);
+  assert.deepEqual(panel.errors, []);
+});

@@ -2,7 +2,7 @@
 
 <p align="center"><strong>Orca 与 Codex Desktop 共享会话。</strong>在一端开始对话，换到另一端接着聊。</p>
 <p align="center">
-  <strong><a href="https://github.com/H2318213131/orca-codex-desktop/releases/download/v0.5.0/codex-desktop-bridge-0.5.0.zip">下载 Windows 插件 0.5.0</a></strong>
+  <strong><a href="https://github.com/H2318213131/orca-codex-desktop/releases/download/v0.5.1/codex-desktop-bridge-0.5.1.zip">下载 Windows 插件 0.5.1</a></strong>
   · <a href="https://github.com/H2318213131/orca-codex-desktop/releases/latest">最新 Release</a>
   · <a href="plugin/README.md">安装与排查</a>
 </p>
@@ -24,7 +24,7 @@
 
 已有 Windows 商店版 Codex Desktop 和 Orca 桌面版 1.4.295 或更新版本即可。无需另装 Python、Node.js 或 Codex CLI。
 
-1. 打开 [Releases](https://github.com/H2318213131/orca-codex-desktop/releases/latest)，下载 Assets 里的 **codex-desktop-bridge-0.5.0.zip** 并解压。GitHub 的 Source code 是开发源码。
+1. 打开 [Releases](https://github.com/H2318213131/orca-codex-desktop/releases/latest)，下载 Assets 里的 **codex-desktop-bridge-0.5.1.zip** 并解压。GitHub 的 Source code 是开发源码。
 2. 在 Orca 选择 **插件 → 添加插件 → 从文件夹**，选择直接包含 `orca-plugin.json` 的文件夹，核对来源和权限后启用。
 3. 打开 **Codex Desktop** 面板。会话目录自动加载，点进会话后才读取最近的文字。要回复或新建聊天，在插件设置里打开「允许在独立面板发送消息」。
 
@@ -52,7 +52,7 @@
 - **找会话**　按项目、置顶、最近、进行中和待处理筛选，打开关联的 `/btw` 侧聊。
 - **读回复**　查看 Markdown、模型和官方提供的 Token 数据，手动刷新进度。长内容只显示节选。
 - **看状态**　查看当前会话编号、上下文、账号额度窗口和 MCP 工具数量。
-- **改设置**　在插件设置中开启「允许手动更改会话设置」，进入会话后选择权限、模型、推理强度等。置顶、重命名和权限切换均需确认。
+- **改设置**　在插件设置中开启「允许手动更改会话设置」，进入会话后选择权限、模型、推理强度等。支持任务运行中切换权限。置顶、重命名和权限切换均需确认。
 - **继续对话**　向空闲会话发文字，在所选项目中新建会话，或直接发起无项目聊天。
 
 ## 可选的 Skydive

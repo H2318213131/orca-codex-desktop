@@ -7,7 +7,7 @@ export type SessionMenu = {
   busy: boolean;
   attach: boolean;
   pinned: boolean | null;
-  permission?: { current: string; choices: string[] };
+  permission?: { current: string; choices: string[]; active?: boolean; busy?: boolean };
   controls: {
     key: SettingKey;
     label: string;
