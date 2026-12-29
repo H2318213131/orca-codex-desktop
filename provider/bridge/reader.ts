@@ -304,13 +304,27 @@ export function desktopReader({ home, connect }: Config) {
       signal?.throwIfAborted();
       const call = readerCall(peer, signal);
       const opening = !cursor && !refresh && !desktopSide(home, id);
-      const [initial, projects] = await Promise.all([
-        verify(home, id, call),
-        call("projects", opening ? withLayout : scopeOnly),
-      ]);
-      const readingScope = desktopReadingScope(projects);
-      checkScope(options.readingScope ?? readingScope, projects);
-      signal?.throwIfAborted();
+      const verifyPage = async (layout: boolean, prior?: { readingScope?: string }) => {
+        // A new account can lose the old row before its identity check finishes.
+        // Only report a retryable missing row after checking the reader.
+        const [verified, owner] = await Promise.allSettled([
+          verify(home, id, call),
+          call("projects", layout ? withLayout : scopeOnly),
+        ]);
+        signal?.throwIfAborted();
+        if (
+          verified.status === "rejected" &&
+          verified.reason instanceof DesktopScopeChanged &&
+          verified.reason.reason !== "unlisted"
+        ) throw verified.reason;
+        if (owner.status === "rejected") throw owner.reason;
+        const readingScope = desktopReadingScope(owner.value);
+        checkScope(prior ? prior.readingScope : options.readingScope ?? readingScope, owner.value);
+        if (verified.status === "rejected") throw verified.reason;
+        return { verified: verified.value, projects: owner.value, readingScope };
+      };
+      const first = await verifyPage(opening);
+      const { verified: initial, projects, readingScope } = first;
       if (readingScope && !cursor && !refresh) {
         await options.onVerified?.(
           readingScope,
@@ -329,24 +343,14 @@ export function desktopReader({ home, connect }: Config) {
         opening ? listSideChats(call, initial, projects).catch(() => null) : null,
       ]);
       signal?.throwIfAborted();
-      const [latest, owner] = await Promise.allSettled([
-        verify(home, id, call),
-        call("projects", children ? withLayout : scopeOnly),
-      ]);
-      signal?.throwIfAborted();
-      if (latest.status === "rejected" && latest.reason instanceof DesktopScopeChanged) {
-        throw latest.reason;
-      }
-      if (owner.status === "rejected") throw owner.reason;
-      checkScope(readingScope, owner.value);
-      if (latest.status === "rejected") throw latest.reason;
-      const { thread, status } = latest.value;
+      const { verified: latest, projects: owner } = await verifyPage(!!children, first);
+      const { thread, status } = latest;
       initial.check(thread);
       const cwd = directory(thread?.cwd);
       if (!cwd) throw unavailable();
       const sides = [];
       const attached =
-        children && sideGroup(latest.value, owner.value) === children.group
+        children && sideGroup(latest, owner) === children.group
           ? children.sideChats
           : [];
       for (const child of attached) {

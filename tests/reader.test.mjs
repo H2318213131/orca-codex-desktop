@@ -548,6 +548,27 @@ test("side discovery uses paginated metadata and a verified attachment, never ro
   assert.equal(f.requests("thread/items/list").length, 1);
 });
 
+test("a different reader takes precedence when the old thread disappears at either check", async (t) => {
+  const f = await fixture(t);
+  const { id } = f.roots[0];
+  const { readingScope } = await f.catalog();
+  const switched = (error) => error.code === "forbidden" && error.reason !== "unlisted";
+  f.hidden.add(id);
+  f.user = "other";
+  await assert.rejects(f.read(id, { readingScope }), switched);
+  assert.equal(f.requests("thread/items/list").length, 0);
+  f.user = "synthetic-user";
+  f.hidden.clear();
+  f.before = (method) => {
+    if (method === "thread/items/list") {
+      f.user = "other";
+      f.hidden.add(id);
+    }
+  };
+  await assert.rejects(f.read(id, { readingScope }), switched);
+  assert.equal(f.requests("thread/items/list").length, 1);
+});
+
 test("scope changes and explicit removal block publication while a transient failure stays retryable", async (t) => {
   const f = await fixture(t);
   const { id } = f.roots[0];
