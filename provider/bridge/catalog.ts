@@ -1,7 +1,8 @@
 import * as z from "zod";
+import { isDeepStrictEqual } from "node:util";
 import { basename, join, normalize, sep } from "node:path";
 import type { LocalCodexThread, LocalCodexProject } from "./threads.ts";
-import { asRecord, localCodexRoot } from "./files.ts";
+import { asRecord, localCodexRoot, unavailable } from "./files.ts";
 import { queryCodexSnapshot, snapshotVersion } from "./snapshot.ts";
 
 const keys = [
@@ -121,26 +122,43 @@ function layout(settings: Map<string, unknown>) {
   }
   return { projects, place };
 }
-let cached:
-  | { version: string; catalog: NonNullable<Awaited<ReturnType<typeof readCatalog>>> }
-  | undefined;
+let cached: { version: string; catalog: ReturnType<typeof assemble> } | undefined;
+let pending: { version: string; rows: ReturnType<typeof readCatalog> } | undefined;
 async function catalogVersion(root: string) {
-  return JSON.stringify([
-    root,
-    await snapshotVersion(join(root, "sqlite", "codex.db")),
-    await snapshotVersion(join(root, ".codex-global-state.sqlite")),
+  const [index, settings] = await Promise.all([
+    snapshotVersion(join(root, "sqlite", "codex.db")),
+    snapshotVersion(join(root, ".codex-global-state.sqlite")),
   ]);
+  return index ? JSON.stringify([root, index, settings]) : null;
 }
 export async function desktopCatalog(root: string) {
-  const version = await catalogVersion(root);
-  if (cached?.version === version) {
-    return cached.catalog;
+  let version = await catalogVersion(root);
+  let previous: Awaited<ReturnType<typeof readCatalog>> | undefined;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (!version) return null;
+    if (cached?.version === version) return cached.catalog;
+    if (pending?.version !== version) pending = { version, rows: readCatalog(root) };
+    const reading = pending;
+    try {
+      const result = await reading.rows;
+      const after = await catalogVersion(root);
+      if (!after || !result) return null;
+      if (cached?.version === after) return cached.catalog;
+      if (version === after) {
+        const catalog = assemble(result);
+        cached = { version, catalog };
+        return catalog;
+      }
+      // As in Orca, unrelated WAL commits can keep changing timestamps.
+      // Accept two matching reads, but never cache a moving image.
+      if (previous && isDeepStrictEqual(previous, result)) return assemble(result);
+      previous = result;
+      version = after;
+    } finally {
+      if (pending === reading) pending = undefined;
+    }
   }
-  const catalog = await readCatalog(root);
-  if (catalog && version === (await catalogVersion(root))) {
-    cached = { version, catalog };
-  }
-  return catalog;
+  throw unavailable();
 }
 const liveProjects = z.object({
   status: z.literal("ok"),
@@ -206,6 +224,8 @@ async function readCatalog(root: string) {
     }
     return result;
   });
-  const prefs = settings ?? new Map();
+  return { rows, prefs: settings ?? new Map<string, unknown>() };
+}
+function assemble({ rows, prefs }: NonNullable<Awaited<ReturnType<typeof readCatalog>>>) {
   return { ...layout(prefs), rows, withProjects: (raw: unknown) => liveProjectLayout(prefs, raw) };
 }
