@@ -11,7 +11,7 @@ import {
 import { desktopReader } from "./bridge/reader.ts";
 import { localCodexRoot, unhandledCodexCommand } from "./bridge/files.ts";
 import { desktopCatalog } from "./bridge/catalog.ts";
-import { directory, uuid, verify } from "./bridge/threads.ts";
+import { uuid } from "./bridge/threads.ts";
 import { sendToIdle, startChat, writable } from "./bridge/send.ts";
 import { createSkydiveChannel, launchHelper, openFromWorker } from "./bridge/skydive.ts";
 
@@ -93,20 +93,11 @@ export function desktop(verifier: string, configuredHome = "") {
     text: string,
     allowed: () => Promise<boolean>,
     request: string,
-    scope?: string,
+    scope: string | undefined,
+    verifiedCwd: string,
   ) {
-    check(uuid.test(id) && uuid.test(request) && !unhandledCodexCommand(text));
-    // Never silently steer a turn that started after the user opened the panel.
-    const peer = await connect();
-    try {
-      const { thread, status } = await verify(home, id, peer.call);
-      const cwd = directory(thread?.cwd);
-      if (!cwd || !["idle", "notLoaded"].includes(String(status.type))) return { status: "busy" };
-      const result = await sendToIdle(writable(cfg, allowed, scope), id, request, text, cwd);
-      return { status: result.status, id: result.threadId };
-    } finally {
-      peer.close();
-    }
+    const result = await sendToIdle(writable(cfg, allowed, scope), id, request, text, verifiedCwd);
+    return { status: result.status, id: result.threadId };
   }
   async function start(
     project: { id: string; revision: string } | null,

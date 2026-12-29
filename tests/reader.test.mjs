@@ -9,6 +9,7 @@ import { setImmediate } from "node:timers/promises";
 import { desktopCatalog } from "../provider/bridge/catalog.ts";
 import { invokeDesktop } from "../provider/bridge/page.ts";
 import { desktopReader } from "../provider/bridge/reader.ts";
+import { directory } from "../provider/bridge/threads.ts";
 import { desktopWatcher } from "../provider/bridge/watch.ts";
 
 const invoke = Function("return (" + invokeDesktop + ")")();
@@ -433,13 +434,16 @@ test("opening, refresh and native older pages preserve all text and keep the wat
   assert.equal(first.partial, false);
   assert.equal(f.requests("thread/items/list").length, 1);
   const options = { readingScope: first.readingScope, onVerified };
+  assert.equal(first.verifiedCwd, directory(f.home));
   const older = await f.read(id, { ...options, cursor: first.nextCursor });
+  assert.equal("verifiedCwd" in older, false);
   assert.equal(older.nextCursor, undefined);
   assert.deepEqual(
     [...older.messages, ...first.messages].map((m) => +m.id),
     Array.from({ length: 100 }, (_, i) => i + 1),
   );
   const refreshed = await f.read(id, { ...options, refresh: true });
+  assert.equal("verifiedCwd" in refreshed, false);
   assert.equal(refreshed.messages.length, 40);
   assert.equal(watches, 1);
   assert.deepEqual(f.requests("thread/items/list"), [
@@ -564,6 +568,7 @@ test("side discovery uses paginated metadata and a verified attachment, never ro
   assert(!f.conversations.length);
   f.calls.length = 0;
   const opened = await f.read(loaded.id, { readingScope: result.readingScope });
+  assert.equal(opened.verifiedCwd, directory(f.home));
   assert.deepEqual(opened.sides, []);
   assert.deepEqual(
     f.requests("thread/items/list").map((p) => p.threadId),

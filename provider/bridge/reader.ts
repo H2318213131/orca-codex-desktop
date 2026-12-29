@@ -371,6 +371,8 @@ export function desktopReader({ home, connect }: Config) {
         latestTurnId:
           sameTurnState && typeof turn?.id === "string" && uuid.test(turn.id) ? turn.id : undefined,
         readingScope,
+        // Keep the opening's verified directory in the Worker for a later explicit send.
+        ...(!cursor && !refresh ? { verifiedCwd: cwd } : {}),
         nextCursor,
         partial: history.partial === true || (!!next && !nextCursor),
         state: visibleActivity(status, turn, 0, false).state,

@@ -218,6 +218,24 @@ test("projectless creation uses only its own receipt and keeps the scope private
   );
 });
 
+test("each send checks the live thread once against the original verified directory", async (t) => {
+  const { native, cfg, id, peer, calls } = await fixture(t);
+  const send = (cwd) => sendToIdle(peer, id, randomUUID(), "fixture", cwd);
+  assert.equal((await send(undefined)).status, "stale");
+  assert.equal((await send("relative")).status, "stale");
+  assert.equal(native.calls.length, 0);
+  native.state = "notLoaded";
+  assert.equal((await send(directory(join(cfg.home, "other")))).status, "stale");
+  assert.equal(calls("thread/resume").length, 0);
+  assert.equal(calls("turn/start").length, 0);
+  native.calls.length = 0;
+  native.state = "idle";
+  assert.equal((await send(directory(cfg.home))).status, "ok");
+  assert.equal(calls("thread/list").length, 1);
+  assert.equal(calls("thread/read").length, 1);
+  assert.equal(calls("turn/start").length, 1);
+});
+
 test("authorization is checked again after resume, even on Desktop builds without a scope", async (t) => {
   const { cfg, id, native, calls } = await fixture(t);
   native.state = "notLoaded";

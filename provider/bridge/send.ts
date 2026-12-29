@@ -164,11 +164,18 @@ export async function sendToIdle(
   text: string,
   cwd: string,
 ): Promise<Result> {
-  if (!uuid.test(id) || typeof request !== "string" || !uuid.test(request) || !validInput(text))
+  if (
+    typeof id !== "string" ||
+    !uuid.test(id) ||
+    typeof request !== "string" ||
+    !uuid.test(request) ||
+    !validInput(text)
+  )
     return { status: "invalid" };
+  if (!cwd || directory(cwd) !== cwd) return { status: "stale" };
   const result = await withTarget(cfg, "thread:" + id, async (call) => {
     const verified = await verify(cfg.home, id, call);
-    if (!cwd || directory(verified.thread?.cwd) !== cwd) return { status: "stale" };
+    if (directory(verified.thread?.cwd) !== cwd) return { status: "stale" };
     const file = join(cfg.receipts, request.toLowerCase());
     const digest = deliveryDigest(cfg, [id, cwd, text]);
     // Consult the receipt before a duplicate request can resume a suspended thread.
