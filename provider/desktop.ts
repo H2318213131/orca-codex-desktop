@@ -1,7 +1,6 @@
 import { homedir } from "node:os";
 import { sessionTools } from "./bridge/session.ts";
 import { join, isAbsolute, resolve } from "node:path";
-import { randomUUID } from "node:crypto";
 import { connect as connectSocket } from "node:net";
 import {
   acquireDesktopPeer,
@@ -25,7 +24,7 @@ import {
   checkedThread,
   type LocalCodexThread,
 } from "./bridge/threads.ts";
-import { sendToIdle, startChat } from "./bridge/send.ts";
+import { sendToIdle, startChat, writable } from "./bridge/send.ts";
 import { createSkydiveChannel, launchHelper, openFromWorker } from "./bridge/skydive.ts";
 
 export function skydive(script: string, verifier: string) {
@@ -105,19 +104,6 @@ export function desktop(verifier: string, configuredHome = "") {
   const home = resolve(path);
   const connect = () => acquireDesktopPeer(verifier, port);
   const cfg = { home, connect, receipts: join(profile, "codex-panel-receipts") };
-  function writable(allowed: () => Promise<boolean>) {
-    return async (): Promise<DesktopPeer> => {
-      const peer = await connect();
-      return {
-        close: peer.close,
-        async call(method, params) {
-          if (method === "thread/resume" || method === "turn/start" || method === "createChat")
-            check(await allowed());
-          return peer.call(method, params);
-        },
-      };
-    };
-  }
   async function diagnose() {
     if (!(await listening())) return "noListener";
     let peer: DesktopPeer;
@@ -257,21 +243,21 @@ export function desktop(verifier: string, configuredHome = "") {
       peer.close();
     }
   }
-  async function send(id: string, text: string, allowed: () => Promise<boolean>) {
-    check(uuid.test(id) && !unhandledCodexCommand(text));
+  async function send(
+    id: string,
+    text: string,
+    allowed: () => Promise<boolean>,
+    request: string,
+    scope?: string,
+  ) {
+    check(uuid.test(id) && uuid.test(request) && !unhandledCodexCommand(text));
     // Never silently steer a turn that started after the user opened the panel.
     const peer = await connect();
     try {
       const { thread, status } = await verify(home, id, peer.call);
       const cwd = directory(thread?.cwd);
       if (!cwd || !["idle", "notLoaded"].includes(String(status.type))) return { status: "busy" };
-      const result = await sendToIdle(
-        { ...cfg, connect: writable(allowed) },
-        id,
-        randomUUID(),
-        text,
-        cwd,
-      );
+      const result = await sendToIdle(writable(cfg, allowed, scope), id, request, text, cwd);
       return { status: result.status, id: result.threadId };
     } finally {
       peer.close();
@@ -281,11 +267,13 @@ export function desktop(verifier: string, configuredHome = "") {
     project: { id: string; revision: string } | null,
     text: string,
     allowed: () => Promise<boolean>,
+    request: string,
+    scope?: string,
   ) {
     check(!unhandledCodexCommand(text));
-    const body = { text, request: randomUUID() };
+    const body = { text, request };
     const result = await startChat(
-      { ...cfg, connect: writable(allowed) },
+      writable(cfg, allowed, scope),
       project
         ? { kind: "createChat", ...body, id: project.id, revision: project.revision }
         : { kind: "createProjectlessChat", ...body },
