@@ -22,6 +22,7 @@ const methods = [
   "thread/list",
   "thread/read",
   "thread/resume",
+  "thread/turns/list",
   "thread/items/list",
   "turn/start",
 ] as const;
@@ -30,6 +31,13 @@ export type Call = (
   params: Record<string, unknown>,
 ) => Promise<Record<string, unknown>>;
 export type DesktopPeer = { call: Call; close: () => void };
+export function desktopReadingScope(result?: Record<string, unknown> | null) {
+  const owner = result?.readingScope;
+  return result?.status === "ok" && typeof owner === "string" && /^[a-f0-9]{64}$/.test(owner)
+    ? owner
+    : undefined;
+}
+
 export class DesktopConnectionError extends Error {
   readonly state: "incompatible" | "timeout";
   constructor(state: "incompatible" | "timeout") {

@@ -1,5 +1,6 @@
 import { desktopPermissions } from "./permissions.ts";
 import { desktopMcpStatus } from "./mcp.ts";
+import { desktopTurn } from "./page-turn.ts";
 
 export const resolveDesktop = String.raw`(async function nativeClient() {
   for (const script of document.scripts) {
@@ -44,6 +45,7 @@ export const invokeDesktop = `async function(bridge, method, params) {
   const desktop1218=bridge.managerId==='tR6j'
   ${desktopPermissions}
   ${desktopMcpStatus}
+  ${desktopTurn}
   const desktopIds=desktop1218?
     {state:'UDwz',projects:'wEbs',services:'J3me',pins:'Iyi6',routes:'warl',resolve:'nQsk'}:
     {state:'Wbxh',projects:'ndjw',services:'GaA7',pins:'TjTj',routes:'V3rO',resolve:'q77y'}
@@ -264,12 +266,7 @@ export const invokeDesktop = `async function(bridge, method, params) {
   if(method==='thread/loaded/list'){
     try {
       const {data,nextCursor}=await client.sendRequest(method,params)
-      const sides=[]
-      for(const id of data){
-        const c=await Promise.resolve().then(()=>client.getConversation(id)).catch(()=>null)
-        if(c?.sideConversation&&c.attachedToThreadId)sides.push({id,parent:c.attachedToThreadId})
-      }
-      return {data,nextCursor,sides}
+      return {data,nextCursor}
     }catch{return {data:[]}}
   }
   const createChat=async target=>{
@@ -309,18 +306,38 @@ export const invokeDesktop = `async function(bridge, method, params) {
       const ready=settings?.[names.projectState],roots=atoms?.[names.projects]
       if(ready&&roots&&scope.get(ready,'local-projects')?.status==='success')return scope.get(roots)
     }
-    const saved=projects()
-    if(!saved||typeof saved!=='object'||Array.isArray(saved))return {status:'unavailable'}
-    const order=state('project-order')?.data?.value??settings?.[names.readState]?.(scope.get,'project-order')??[]
-    const rows=await Promise.all(Object.entries(saved).map(async([id,p])=>{
+    let scopeOnly=method==='projects'&&params.readingScopeOnly
+    const saved=scopeOnly?{}:projects()
+    if(!saved||typeof saved!=='object'||Array.isArray(saved)){
+      if(method!=='projects'||!params.opening)return {status:'unavailable'}
+      scopeOnly=true
+    }
+    const order=scopeOnly?[]:state('project-order')?.data?.value??settings?.[names.readState]?.(scope.get,'project-order')??[]
+    const rows=await Promise.all(Object.entries(scopeOnly?{}:saved).map(async([id,p])=>{
       const name=p.name??'',rootPaths=p.rootPaths??[]
+      if(method==='projects'&&params.opening)return {id,name,rootPaths}
       const bytes=new TextEncoder().encode(JSON.stringify([id,name,rootPaths]))
       const hash=await crypto.subtle.digest('SHA-256',bytes)
       const revision=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')
       return {id,name,rootPaths,revision:typeof service?.removeLocal==='function'?revision:undefined}
     }))
     if(method==='projects'){
-      return {status:'ok',rows,order,...readPins()}
+      const result=scopeOnly?{status:'ok'}:{status:'ok',rows,order,...readPins()}
+      if(params.readingScope){
+        const auth=mod('tIwb')
+        try{
+          const account=auth?.chatGptAuthenticatedAccountId$&&scope.get(auth.chatGptAuthenticatedAccountId$)
+          const user=auth?.chatGptAuthenticatedUserId$&&scope.get(auth.chatGptAuthenticatedUserId$)
+          if(typeof account==='string'&&account&&typeof user==='string'&&user){
+            const bytes=new TextEncoder().encode(JSON.stringify(['orca-mobile-reading-v1',account,user]))
+            const hash=await crypto.subtle.digest('SHA-256',bytes)
+            if(account===scope.get(auth.chatGptAuthenticatedAccountId$)&&user===scope.get(auth.chatGptAuthenticatedUserId$)){
+              result.readingScope=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('')
+            }
+          }
+        }catch{}
+      }
+      return result
     }
     const target=rows.find(row=>row.id===params.id)
     if(!target?.revision||target.revision!==params.revision)return {status:'stale'}
@@ -333,6 +350,7 @@ export const invokeDesktop = `async function(bridge, method, params) {
     let limit=params.limit
     let result=await client.sendRequest(method,{...params,limit})
     const conversation=await Promise.resolve().then(()=>client.getConversation(params.threadId)).catch(()=>null)
+    if(conversation?.threadId&&conversation.threadId!==params.threadId||conversation?.hostId&&conversation.hostId!=='local')throw Error('Changed thread')
     const info=conversation?.latestTokenUsageInfo
     const counts=value=>value?Object.fromEntries(['inputTokens','cachedInputTokens','cacheWriteInputTokens','outputTokens','reasoningOutputTokens','totalTokens'].filter(k=>Number.isSafeInteger(value[k])&&value[k]>=0).map(k=>[k,value[k]])):undefined
     const details={usage:info?{last:counts(info.last),total:counts(info.total)}:undefined}
@@ -420,14 +438,47 @@ export const invokeDesktop = `async function(bridge, method, params) {
       params={...params,serviceTier:c.latestThreadSettings.serviceTier}
     }
   }
+  const officialRoot=t=>desktop1218&&t&&typeof t.id==='string'&&typeof t.cwd==='string'&&t.cwd&&
+    !t.ephemeral&&!t.parentThreadId&&!t.attachedToThreadId&&['cli','vscode','appServer'].includes(t.source)&&
+    (t.threadSource==null||t.threadSource==='user')&&t.threadAccess!=='shared'&&
+    !['codex_cloud','codex_work_cca'].includes(t.originator)
+  const officialState=(t,state)=>{
+    if(!officialRoot(t)||t.archived||!state||typeof state.revision!=='string'||
+       !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(state.revision)||
+       !(state.firstUnread===null||['threadStart','turn'].includes(state.firstUnread?.type)))return
+    return {unread:state.firstUnread!=null,revision:state.revision}
+  }
+  let peekListState
+  if(method==='thread/list'&&params.checkPendingAsync===true){
+    const {checkPendingAsync,...query}=params
+    params=query
+    peekListState=modules?.QyeS?.exports?.V
+  }
   const result = await client.sendRequest(method, params)
+  // Peek at already-loaded rows only. Reading the listState atom for every thread could subscribe.
+  const listRow=t=>{
+    const row={...summary(t),officialRead:officialState(t,result.readStates?.[t.id])}
+    if(typeof peekListState!=='function'||!bridge.scope||!officialRoot(t)||t.archived||t.access||
+      t.threadAccess==='restricted'||t.status?.type==='active'||t.updatedAt*1000>Date.now()-60000||
+      !params.includedThreadIds?.includes(t.id))return row
+    try{
+      const state=peekListState(bridge.scope,{hostId:'local',threadId:t.id})
+      const index=state?.unansweredAsyncQuestions
+      if(state?.latestTurnStatus==='completed'&&index?.status==='completed'&&index.turnId&&
+        state.latestTurnId===index.turnId&&(!index.threadId||index.threadId===t.id)&&
+        (!index.hostId||index.hostId==='local')&&Array.isArray(index.questionIds)&&
+        index.questionIds.length&&index.questionIds.length<=4096)row.hasPendingAsync=true
+    }catch{}
+    return row
+  }
   function summary(thread) {
     return { id:thread.id, cwd:thread.cwd, parentThreadId:thread.parentThreadId,attachedToThreadId:thread.attachedToThreadId,forkedFromId:thread.forkedFromId,ephemeral:thread.ephemeral,
+      ...(thread.access||thread.threadAccess==='restricted'||thread.threadAccess==='shared'?{access:'restricted'}:{}),
       archived:thread.archived, source:thread.source, status:thread.status, updatedAt:thread.updatedAt, model:thread.model, effort:thread.reasoningEffort, modelProvider:thread.modelProvider,name:thread.name }
   }
   switch (method) {
-    case 'thread/list': return {data:result.data.map(summary),nextCursor:result.nextCursor}
-    case 'thread/read':
+    case 'thread/list': return {data:result.data.map(listRow),nextCursor:result.nextCursor}
+    case 'thread/read': return {thread:{...summary(result.thread),officialRead:officialState(result.thread,result.readState),threadSource:result.thread.threadSource}}
     case 'thread/resume': return {thread:summary(result.thread)}
     case 'turn/start': return {turn:{id:result.turn.id,status:result.turn.status}}
   }
