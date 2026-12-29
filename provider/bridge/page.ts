@@ -1,6 +1,7 @@
 import { desktopPermissions } from "./permissions.ts";
 import { desktopMcpStatus } from "./mcp.ts";
 import { desktopTurn } from "./page-turn.ts";
+import { desktopWatch } from "./page-watch.ts";
 
 export const resolveDesktop = String.raw`(async function nativeClient() {
   for (const script of document.scripts) {
@@ -43,6 +44,7 @@ export const invokeDesktop = `async function(bridge, method, params) {
   const modules=bridge.runtime?.c
   // Select one known Desktop module family. Never retry a write with a different family.
   const desktop1218=bridge.managerId==='tR6j'
+  ${desktopWatch}
   ${desktopPermissions}
   ${desktopMcpStatus}
   ${desktopTurn}
