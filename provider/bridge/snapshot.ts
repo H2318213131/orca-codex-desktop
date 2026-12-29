@@ -22,7 +22,8 @@ async function revision(path: string) {
 }
 
 export async function snapshotVersion(path: string) {
-  return JSON.stringify([await revision(path), await revision(`${path}-wal`)]);
+  const [base, wal] = await Promise.all([revision(path), revision(`${path}-wal`)]);
+  return base ? JSON.stringify([base, wal]) : null;
 }
 
 function committedImage(base: Buffer, wal: Buffer): Buffer {

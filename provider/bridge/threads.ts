@@ -26,6 +26,7 @@ export type LocalCodexThread = {
   archived: boolean;
   group?: string;
   pinned?: boolean;
+  unread?: boolean;
   sideParent?: string;
   order?: number;
   activity?: LocalCodexActivity;
@@ -62,27 +63,27 @@ export function checkedThread(row: Thread, value: unknown) {
 }
 
 type Side = { home: string; parent: string; cwd: string; persistent: boolean; tracked?: boolean };
-const sides = new Map<string, Side>();
+const sides = new Map<string, Side & { id: string }>();
+const sideKey = (home: string, id: string) => JSON.stringify([home, id]);
 export function trackedDesktopSides(home: string) {
-  return Array.from(sides, ([id, side]) => ({ id, ...side })).filter(
-    (side) => side.home === home && side.tracked,
-  );
+  return Array.from(sides.values()).filter((side) => side.home === home && side.tracked);
 }
 export function desktopSide(home: string, id: string) {
-  const side = sides.get(id);
-  return side?.home === home ? side : undefined;
+  return sides.get(sideKey(home, id));
 }
 export function rememberDesktopSide(id: string, side: Side) {
-  if (!uuid.test(id) || !uuid.test(side.parent) || side.parent === id || sides.has(side.parent)) {
+  if (
+    !uuid.test(id) ||
+    !uuid.test(side.parent) ||
+    side.parent === id ||
+    desktopSide(side.home, side.parent)
+  ) {
     throw unavailable();
   }
-  const old = sides.get(id);
+  const old = desktopSide(side.home, id);
   if (
     old &&
-    (old.parent !== side.parent ||
-      old.home !== side.home ||
-      old.cwd !== side.cwd ||
-      old.persistent !== side.persistent)
+    (old.parent !== side.parent || old.cwd !== side.cwd || old.persistent !== side.persistent)
   ) {
     throw unavailable();
   }
@@ -95,46 +96,104 @@ export function rememberDesktopSide(id: string, side: Side) {
   if (sides.size >= 256) {
     sides.delete(sides.keys().next().value!);
   }
-  sides.set(id, side);
+  sides.set(sideKey(side.home, id), { ...side, id });
 }
+
+export class DesktopScopeChanged extends Error {
+  readonly code = "forbidden";
+  readonly reason?: "unlisted";
+  constructor(reason?: "unlisted") {
+    super(unavailable().message);
+    this.reason = reason;
+  }
+}
+
+export function attached(row: Record<string, unknown>, parent: string, cwd: string) {
+  return (
+    typeof row.id === "string" &&
+    uuid.test(row.id) &&
+    row.id !== parent &&
+    row.attachedToThreadId === parent &&
+    (row.forkedFromId == null || row.forkedFromId === parent) &&
+    !row.ephemeral &&
+    !row.archived &&
+    !row.access &&
+    !row.parentThreadId &&
+    !asRecord(row.source)?.subAgent &&
+    directory(row.cwd) === cwd
+  );
+}
+
+// A previous registration cannot grant access after an attachment has been removed.
+export async function verifyAttachedSide(call: Call, id: string, parent: string, cwd: string) {
+  const list = await call("thread/list", {
+    currentAccountOnly: true,
+    attachedToThreadId: parent,
+    includedThreadIds: [id],
+    modelProviders: [],
+    archived: false,
+    limit: 1,
+  });
+  if (!Array.isArray(list.data)) throw unavailable();
+  const child = list.data.length === 1 ? asRecord(list.data[0]) : null;
+  if (child?.id !== id || !attached(child, parent, cwd)) throw new DesktopScopeChanged();
+}
+
+// As in Orca's verified reader, a missing row differs from a failed lookup.
 export async function verify(home: string, id: string, call: Call) {
   if (!uuid.test(id)) {
     throw unavailable();
   }
   const side = desktopSide(home, id);
   const owner = side?.parent ?? id;
-  const listed = await call("thread/list", {
-    currentAccountOnly: true,
-    includedThreadIds: [owner],
-    modelProviders: [],
-    archived: false,
-    limit: 1,
-  });
+  const [listed, catalog] = await Promise.all([
+    call("thread/list", {
+      currentAccountOnly: true,
+      includedThreadIds: [owner],
+      modelProviders: [],
+      archived: false,
+      limit: 1,
+    }),
+    desktopCatalog(home),
+  ]);
+  if (Array.isArray(listed.data) && !listed.data.length) throw new DesktopScopeChanged("unlisted");
   const row = Array.isArray(listed.data) ? asRecord(listed.data[0]) : null;
-  if (!row || row.id !== owner || row.parentThreadId || asRecord(row.source)?.subAgent) {
+  if (!row || row.id !== owner || !catalog) {
     throw unavailable();
   }
-  const current = (await desktopCatalog(home))?.rows.find((item) => item.id === owner);
+  const current = catalog.rows.find((item) => item.id === owner);
   const cwd = directory(current?.project);
-  if (!cwd || directory(row.cwd) !== cwd) {
-    throw unavailable();
+  if (
+    !current ||
+    !cwd ||
+    directory(row.cwd) !== cwd ||
+    row.parentThreadId ||
+    row.archived ||
+    row.attachedToThreadId ||
+    row.ephemeral ||
+    asRecord(row.source)?.subAgent
+  ) {
+    throw new DesktopScopeChanged();
   }
   const check = (value: unknown) => {
     const thread = asRecord(value);
+    if (!thread || thread.id !== id) throw unavailable();
     if (
-      !thread ||
-      thread.id !== id ||
+      (!side && (thread.attachedToThreadId || thread.ephemeral)) ||
       (side &&
         (desktopSide(home, id) !== side ||
+          thread.access ||
           side.cwd !== cwd ||
           thread.forkedFromId !== owner ||
-          (side.persistent ? thread.attachedToThreadId !== owner : thread.ephemeral !== true))) ||
+          (side.persistent
+            ? thread.attachedToThreadId !== owner || thread.ephemeral
+            : thread.ephemeral !== true))) ||
       thread.parentThreadId ||
       thread.archived === true ||
       asRecord(thread.source)?.subAgent ||
       directory(thread.cwd) !== cwd
     ) {
-      throw unavailable();
+      throw new DesktopScopeChanged();
     }
     const status = asRecord(thread.status);
     if (!status) {
@@ -142,11 +201,32 @@ export async function verify(home: string, id: string, call: Call) {
     }
     return status;
   };
-  const thread = asRecord(
-    (await call("thread/read", { threadId: id, includeTurns: false })).thread,
-  );
+  const [result] = await Promise.all([
+    call("thread/read", { threadId: id, includeTurns: false }),
+    side?.persistent ? verifyAttachedSide(call, id, owner, cwd) : undefined,
+  ]);
+  const thread = asRecord(result.thread);
   const status = check(thread);
-  return { status, check, thread };
+  return { status, check, thread, indexed: current, withProjects: catalog.withProjects };
+}
+
+export function officialUnread(thread: unknown) {
+  const read = asRecord(asRecord(thread)?.officialRead);
+  return typeof read?.unread === "boolean" &&
+    typeof read.revision === "string" &&
+    uuid.test(read.revision)
+    ? read.unread
+    : undefined;
+}
+
+export async function lastTurn(call: Call, threadId: string) {
+  const result = await call("thread/turns/list", {
+    threadId,
+    sortDirection: "desc",
+    itemsView: "summary",
+    limit: 1,
+  });
+  return Array.isArray(result.data) ? asRecord(result.data[0]) : null;
 }
 
 export function nativeActivity(status: Row, turn: Row | null, updated: number): LocalCodexActivity {
@@ -181,6 +261,23 @@ export function nativeActivity(status: Row, turn: Row | null, updated: number): 
     };
   }
   return { state: status.type === "idle" ? "idle" : "unconfirmed", at: updated };
+}
+
+// The list keeps an unanswered question visible even after work resumes.
+// Inside a chat use Orca's visibleCodexState semantics and keep live progress.
+export function visibleActivity(status: Row, turn: Row | null, updated: number, list: boolean) {
+  const activity = nativeActivity(status, turn, updated);
+  const question = asRecord(turn?.question);
+  if (
+    activity.lifecycle &&
+    (activity.state === "working" || activity.state === "done") &&
+    typeof question?.id === "string" &&
+    question.id &&
+    (list || question.continued !== true)
+  ) {
+    activity.state = "waiting";
+  }
+  return activity;
 }
 
 export const recentRanges = ["5", "10", "20", "50", "24h", "3d", "7d", "30d"] as const;

@@ -1,0 +1,512 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { setImmediate } from "node:timers/promises";
+import { desktopCatalog } from "../provider/bridge/catalog.ts";
+import { invokeDesktop } from "../provider/bridge/page.ts";
+import { desktopReader } from "../provider/bridge/reader.ts";
+
+const invoke = Function("return (" + invokeDesktop + ")")();
+
+// Exercise the actual SQLite snapshot, page adapter and reader with no local Desktop listener.
+async function fixture(t, count = 1) {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "desktop-reader-")));
+  t.after(() => rm(home, { force: true, recursive: true }));
+  await mkdir(join(home, "sqlite"));
+  const path = join(home, "sqlite", "codex.db");
+  const db = new DatabaseSync(path);
+  const roots = Array.from({ length: count }, (_, i) => ({
+    id: randomUUID(),
+    cwd: home,
+    name: "Root " + i,
+    source: "cli",
+    status: { type: "idle" },
+    updatedAt: 1,
+  }));
+  try {
+    db.exec(`CREATE TABLE local_thread_catalog (
+      thread_id TEXT, cwd TEXT, display_title TEXT, project_id TEXT, host_id TEXT,
+      missing_candidate INTEGER, source_created_at INTEGER, source_recency_at INTEGER
+    ); BEGIN`);
+    const insert = db.prepare(
+      "INSERT INTO local_thread_catalog VALUES (?,?,?,'project','local',0,1,1)",
+    );
+    for (const row of roots) insert.run(row.id, row.cwd, row.name);
+    db.exec("COMMIT");
+  } finally {
+    db.close();
+  }
+  const state = {
+    roots,
+    home,
+    path,
+    account: "synthetic-account",
+    user: "synthetic-user",
+    calls: [],
+    conversations: [],
+    tabs: [],
+    items: [],
+    loaded: new Map(),
+    rows: new Map(roots.map((row) => [row.id, row])),
+    hidden: new Set(),
+    readStates: {},
+    turns: new Map(),
+    live: new Map(),
+    questions: new Map(),
+    closed: 0,
+    connected: 0,
+    requests(method) {
+      return this.calls.filter((c) => c.method === method).map((c) => c.args);
+    },
+    side(name, parent = roots[0].id) {
+      const row = {
+        ...roots[0],
+        id: randomUUID(),
+        name,
+        attachedToThreadId: parent,
+        forkedFromId: parent,
+        threadSource: "user",
+      };
+      this.rows.set(row.id, row);
+      return row;
+    },
+  };
+  const bridge = {
+    managerId: "tR6j",
+    scope: {
+      get: (key, args) => (key === "questions" ? state.questions.get(args.threadId) : state[key]),
+    },
+    runtime: {
+      c: {
+        tIwb: {
+          exports: {
+            chatGptAuthenticatedAccountId$: "account",
+            chatGptAuthenticatedUserId$: "user",
+          },
+        },
+        J3me: {
+          exports: {
+            appServices: {
+              projects: {
+                removeLocal() {
+                  assert.fail("mutation");
+                },
+              },
+            },
+          },
+        },
+        Iyi6: { exports: { S: "tabs" } },
+        qFGj: { exports: { hO: "questions" } },
+        QyeS: { exports: { V: (_, key) => state.questions.get(key.threadId) } },
+      },
+    },
+    queries: {
+      getQueryState: (keys) =>
+        keys[2].includes("local-projects")
+          ? {
+              status: "success",
+              data: { value: { project: { name: "Fixture", rootPaths: [home] } } },
+            }
+          : undefined,
+      getQueryData: () => null,
+    },
+    client: {
+      getConversation(id) {
+        state.conversations.push(id);
+        return state.live.get(id);
+      },
+      async sendRequest(method, args) {
+        state.calls.push({ method, args });
+        await state.before?.(method, args);
+        switch (method) {
+          case "thread/list": {
+            const ids = args.includedThreadIds ?? [...state.rows.keys()];
+            const data = ids
+              .filter((id) => !state.hidden.has(id))
+              .map((id) => state.rows.get(id))
+              .filter((row) => row && row.attachedToThreadId === args.attachedToThreadId);
+            return { data, readStates: state.readStates };
+          }
+          case "thread/read":
+            return {
+              thread: state.rows.get(args.threadId),
+              readState: state.readStates[args.threadId],
+            };
+          case "thread/turns/list":
+            return { data: [state.turns.get(args.threadId)].filter(Boolean) };
+          case "thread/loaded/list":
+            return state.loaded.get(args.cursor) ?? { data: [] };
+          case "thread/items/list": {
+            const start = args.cursor ? Number(args.cursor.slice(5)) : 0;
+            const end = start + args.limit;
+            return {
+              data: state.items.slice(start, end),
+              nextCursor: end < state.items.length ? "page:" + end : null,
+            };
+          }
+          default:
+            assert.fail("unexpected " + method);
+        }
+      },
+    },
+  };
+  const reader = desktopReader({
+    home,
+    async connect() {
+      state.connected++;
+      return { call: (method, args) => invoke(bridge, method, args), close: () => state.closed++ };
+    },
+  });
+  t.after(() => {
+    assert.equal(state.connected, state.closed);
+    assert(
+      state.requests("thread/list").every((p) => p.currentAccountOnly && p.archived === false),
+    );
+    assert(state.requests("thread/read").every((p) => p.includeTurns === false));
+    assert(
+      state.calls.every(({ method }) =>
+        [
+          "thread/list",
+          "thread/read",
+          "thread/items/list",
+          "thread/turns/list",
+          "thread/loaded/list",
+        ].includes(method),
+      ),
+    );
+  });
+  return Object.assign(state, reader);
+}
+
+function history(turnId, length) {
+  return Array.from({ length }, (_, i) => ({
+    turnId,
+    item: { id: String(length - i), type: "agentMessage", text: "Response " + (length - i) },
+  }));
+}
+
+test("ordinary loaded chats need no per-thread calls, and only four account batches run at once", async (t) => {
+  const f = await fixture(t, 327);
+  const [hidden, wrong, agent, archived, valid] = f.roots;
+  f.hidden.add(hidden.id);
+  wrong.cwd = join(f.home, "other");
+  agent.parentThreadId = valid.id;
+  archived.archived = true;
+  f.loaded.set(null, { data: f.roots.map((r) => r.id) });
+  f.readStates[valid.id] = { revision: randomUUID(), firstUnread: { type: "turn" } };
+  let running = 0,
+    peak = 0;
+  f.before = async (method) => {
+    if (method !== "thread/list") return;
+    peak = Math.max(peak, ++running);
+    await setImmediate();
+    running--;
+  };
+  const result = await f.catalog("5");
+  assert.equal(peak, 4);
+  assert.equal(result.projects[0].name, "Fixture");
+  assert(result.projects[0].revision);
+  assert.match(result.readingScope, /^[0-9a-f]{64}$/);
+  assert.equal(result.threads.length, 323);
+  assert.equal(result.threads.filter((row) => row.recent).length, 5);
+  assert.equal(result.threads.find((row) => row.id === valid.id).unread, true);
+  assert.deepEqual(
+    f.requests("thread/list").map((p) => p.includedThreadIds.length),
+    [80, 80, 80, 80, 7],
+  );
+  assert.equal(f.calls.length, 6);
+  assert.deepEqual(f.conversations, []);
+});
+
+test("old pending, resumed, permission and completed states use the native turn, never a history scan", async (t) => {
+  const f = await fixture(t, 5);
+  const [old, resumed, permission, done, untouched] = f.roots;
+  const question = {
+    type: "agentMessage",
+    delivery: "async",
+    id: "ask",
+    questions: [{ title: "Private" }],
+  };
+  const turnId = randomUUID();
+  f.turns.set(old.id, { id: turnId, status: "completed" });
+  f.questions.set(old.id, {
+    latestTurnStatus: "completed",
+    latestTurnId: turnId,
+    unansweredAsyncQuestions: {
+      status: "completed",
+      turnId,
+      questionIds: [JSON.stringify(["request_user_input_async", "ask", 0])],
+    },
+  });
+  resumed.status = { type: "active", activeFlags: [] };
+  permission.status = { type: "active", activeFlags: ["waitingOnUserInput", "waitingOnApproval"] };
+  for (const row of [resumed, permission]) {
+    f.turns.set(row.id, { id: turnId, status: "inProgress", items: [question] });
+    f.live.set(row.id, {
+      turnHistory: {
+        entitiesByKey: {
+          turn: { turnId, items: [question, { type: "agentMessage", id: "later" }] },
+        },
+      },
+    });
+  }
+  done.updatedAt = Date.now() / 1000;
+  f.turns.set(done.id, { id: turnId, status: "completed" });
+  const { threads, readingScope } = await f.catalog();
+  const state = (row) => threads.find((t) => t.id === row.id).state;
+  assert.deepEqual(f.roots.map(state), ["waiting", "waiting", "permission", "done", "idle"]);
+  assert.equal(f.requests("thread/turns/list").length, 4);
+  assert(!f.conversations.includes(untouched.id));
+  assert(!f.requests("thread/items/list").length);
+  assert(!JSON.stringify(threads).includes("Private"));
+  assert.equal((await f.read(resumed.id, { readingScope })).state, "working");
+  assert.equal((await f.read(permission.id, { readingScope })).state, "permission");
+  f.questions.get(old.id).unansweredAsyncQuestions = null;
+  assert.equal((await f.catalog()).threads.find((t) => t.id === old.id).state, "idle");
+});
+
+test("opening, refresh and native older pages preserve all text and keep the watch ahead of history", async (t) => {
+  const f = await fixture(t);
+  const { id } = f.roots[0],
+    turnId = randomUUID();
+  f.readStates[id] = { revision: randomUUID(), firstUnread: null };
+  f.items = history(turnId, 100);
+  const long = '正文"\n'.repeat(5000);
+  f.items[21].item.text = long;
+  let watches = 0;
+  const onVerified = async (scope) => {
+    assert.match(scope, /^[0-9a-f]{64}$/);
+    assert.equal(f.requests("thread/items/list").length, 0);
+    assert.equal(f.requests("thread/read").length, 1);
+    await setImmediate();
+    watches++;
+  };
+  const first = await f.read(id, { onVerified });
+  assert.equal(first.unread, false);
+  assert.equal(first.nextCursor, "page:40");
+  assert.equal(first.messages.length, 40);
+  assert.equal(first.messages[18].text, long);
+  assert.equal(first.messages[18].turnId, turnId);
+  assert.equal(first.partial, false);
+  assert.equal(f.requests("thread/items/list").length, 1);
+  const options = { readingScope: first.readingScope, onVerified };
+  const older = await f.read(id, { ...options, cursor: first.nextCursor });
+  assert.equal(older.nextCursor, undefined);
+  assert.deepEqual(
+    [...older.messages, ...first.messages].map((m) => +m.id),
+    Array.from({ length: 100 }, (_, i) => i + 1),
+  );
+  const refreshed = await f.read(id, { ...options, refresh: true });
+  assert.equal(refreshed.messages.length, 40);
+  assert.equal(watches, 1);
+  assert.deepEqual(f.requests("thread/items/list"), [
+    { threadId: id, sortDirection: "desc", limit: 40 },
+    { threadId: id, sortDirection: "desc", limit: 60, cursor: "page:40" },
+    { threadId: id, sortDirection: "desc", limit: 40 },
+  ]);
+  assert.equal(f.requests("thread/turns/list").length, 2);
+  assert.equal(f.requests("thread/list").filter((p) => p.attachedToThreadId).length, 1);
+  assert.equal(f.requests("thread/read").length, 6);
+});
+
+test("pending reads cover the 50th item and attribute terminal receipts only to their own turn", async (t) => {
+  const f = await fixture(t);
+  const { id } = f.roots[0],
+    turnId = randomUUID(),
+    clientId = randomUUID(),
+    old = randomUUID();
+  f.items = history(turnId, 65);
+  f.items[49].item = { type: "userMessage", id: "receipt", clientId, content: [] };
+  f.items[50] = {
+    turnId: randomUUID(),
+    item: {
+      type: "userMessage",
+      id: "other",
+      clientId: old,
+      content: [{ type: "image", url: "private bytes" }],
+    },
+  };
+  for (const status of ["completed", "failed", "interrupted", "inProgress"]) {
+    f.roots[0].status = { type: status === "inProgress" ? "active" : "idle" };
+    f.turns.set(id, { id: turnId, status });
+    const result = await f.read(id, { pending: true, refresh: true });
+    assert.equal(result.latestTurnId, turnId);
+    assert.equal(result.nextCursor, "page:60");
+    assert.equal(result.deliveries[clientId], status === "inProgress" ? "received" : status);
+    assert.equal(result.deliveries[old], "received");
+    assert.equal(result.messages.find((m) => m.id === "other").text, "[附件]");
+    assert(!JSON.stringify(result).includes("private bytes"));
+  }
+  f.turns.set(id, { id: turnId, status: "completed" });
+  assert.equal((await f.read(id)).latestTurnId, undefined);
+  f.roots[0].status = { type: "idle" };
+  f.turns.set(id, { id: "bad", status: "completed" });
+  assert.equal((await f.read(id)).latestTurnId, undefined);
+});
+
+test("side discovery uses paginated metadata and a verified attachment, never root bodies", async (t) => {
+  const f = await fixture(t);
+  const { id } = f.roots[0];
+  const prior = f.side("Previously seen");
+  const first = await f.read(id);
+  assert.deepEqual(first.sides, [{ id: prior.id, title: prior.name }]);
+  f.calls.length = 0;
+  f.conversations.length = 0;
+  const pin = f.side("Pin"),
+    loaded = f.side("Loaded"),
+    hidden = f.side("Hidden"),
+    wrong = f.side("Moved");
+  const misplaced = f.side("Unknown parent", randomUUID());
+  wrong.cwd = join(f.home, "other");
+  f.hidden.add(hidden.id);
+  f.tabs.push({
+    hostId: "local",
+    tabKind: "local-side-chat",
+    tabId: "sidechat:" + pin.id,
+    threadId: id,
+    title: "Pinned",
+  });
+  f.loaded.set(null, { data: [id, pin.id, loaded.id], nextCursor: "more" });
+  f.loaded.set("more", {
+    data: [loaded.id, hidden.id, wrong.id, misplaced.id],
+    nextCursor: "more",
+  });
+  f.turns.set(loaded.id, { id: randomUUID(), status: "completed" });
+  const result = await f.catalog();
+  const children = result.threads.filter((r) => r.id !== id);
+  assert.deepEqual(
+    children.map((r) => r.id),
+    [pin.id, loaded.id, prior.id],
+  );
+  assert(children.every((r) => r.group === "project" && r.project === "Fixture"));
+  assert.equal(children[0].title, "/btw · Pinned");
+  assert.equal(children[1].state, "done");
+  assert.deepEqual(f.requests("thread/loaded/list"), [
+    { cursor: null, limit: 512 },
+    { cursor: "more", limit: 509 },
+  ]);
+  assert.equal(f.requests("thread/read").filter((p) => p.threadId === id).length, 1);
+  assert.equal(f.requests("thread/read").filter((p) => p.threadId === loaded.id).length, 1);
+  assert(!f.requests("thread/items/list").length);
+  assert(!f.conversations.length);
+  f.calls.length = 0;
+  const opened = await f.read(loaded.id, { readingScope: result.readingScope });
+  assert.deepEqual(opened.sides, []);
+  assert.deepEqual(
+    f.requests("thread/items/list").map((p) => p.threadId),
+    [loaded.id],
+  );
+  loaded.forkedFromId = randomUUID();
+  await assert.rejects(f.read(loaded.id), { code: "forbidden" });
+  loaded.forkedFromId = id;
+  f.hidden.add(loaded.id);
+  await assert.rejects(f.read(loaded.id), { code: "forbidden" });
+  assert(!(await f.catalog()).threads.some((row) => row.id === loaded.id));
+  assert.equal(f.requests("thread/items/list").length, 1);
+});
+
+test("scope changes and explicit removal block publication while a transient failure stays retryable", async (t) => {
+  const f = await fixture(t);
+  const { id } = f.roots[0];
+  f.items = history(randomUUID(), 42);
+  const { readingScope } = await f.catalog();
+  await assert.rejects(f.read(id, { readingScope: "b".repeat(64) }), { code: "forbidden" });
+  assert(!f.requests("thread/items/list").length);
+  f.before = (method) => {
+    if (method === "thread/items/list") f.user = "switched";
+  };
+  await assert.rejects(f.read(id, { readingScope }), { code: "forbidden" });
+  f.user = "synthetic-user";
+  f.before = (method) => {
+    if (method === "thread/items/list") f.hidden.add(id);
+  };
+  await assert.rejects(f.read(id, { readingScope }), { code: "forbidden", reason: "unlisted" });
+  f.hidden.clear();
+  f.before = (method) => {
+    if (method === "thread/list") throw Error("transient");
+  };
+  await assert.rejects(f.read(id, { readingScope }), /transient/);
+  f.before = undefined;
+  f.user = undefined;
+  await assert.rejects(f.read(id, { readingScope }), { code: "forbidden" });
+  const legacy = await f.read(id, { onVerified: async () => assert.fail("unverified watch") });
+  assert.equal(legacy.readingScope, undefined);
+  assert.equal(legacy.nextCursor, undefined);
+  assert.equal(legacy.partial, true);
+  assert.equal(legacy.messages.length, 40);
+  await assert.rejects(f.read(id, { cursor: "page:40" }), { code: "forbidden" });
+  assert.equal(f.requests("thread/items/list").length, 3);
+});
+
+test("cancelling at authorization, inside an in-flight history read or during a list stops follow-ups", async (t) => {
+  const f = await fixture(t, 405);
+  const { id } = f.roots[0];
+  const watch = new AbortController();
+  await assert.rejects(
+    f.read(id, { signal: watch.signal, onVerified: async () => watch.abort() }),
+    { name: "AbortError" },
+  );
+  assert(!f.requests("thread/items/list").length);
+  f.calls.length = 0;
+  const controller = new AbortController();
+  f.before = async (method) => {
+    if (method === "thread/items/list") {
+      await setImmediate();
+      controller.abort();
+    }
+  };
+  await assert.rejects(f.read(id, { signal: controller.signal }), { name: "AbortError" });
+  assert.equal(f.requests("thread/read").length, 1);
+  assert.equal(f.requests("thread/items/list").length, 1);
+  f.calls.length = 0;
+  const list = new AbortController();
+  f.before = async (method) => {
+    if (method === "thread/list") {
+      await setImmediate();
+      list.abort();
+    }
+  };
+  await assert.rejects(f.catalog(undefined, list.signal), { name: "AbortError" });
+  assert.equal(f.requests("thread/list").length, 4);
+  assert.equal(f.calls.length, 4);
+  assert.equal(f.connected, f.closed);
+});
+
+test("changed local snapshots invalidate the earlier grant; concurrent readers share the stable version", async (t) => {
+  const f = await fixture(t);
+  const { id } = f.roots[0];
+  const [one, two] = await Promise.all([desktopCatalog(f.home), desktopCatalog(f.home)]);
+  assert.equal(one, two);
+  f.before = (method) => {
+    if (method !== "thread/items/list") return;
+    const db = new DatabaseSync(f.path);
+    try {
+      db.exec("UPDATE local_thread_catalog SET missing_candidate=1");
+    } finally {
+      db.close();
+    }
+  };
+  await assert.rejects(f.read(id), { code: "forbidden" });
+  assert.equal((await desktopCatalog(f.home)).rows.length, 0);
+});
+
+test("large JSON-escaped Unicode pages advance from Desktop's reduced page, not a local slice", async (t) => {
+  const f = await fixture(t);
+  const { id } = f.roots[0];
+  f.items = history(randomUUID(), 40);
+  for (const row of f.items) row.item.text = '"\t我'.repeat(4600);
+  const first = await f.read(id);
+  assert.equal(first.nextCursor, "page:20");
+  assert.equal(first.messages.length, 20);
+  assert(Buffer.byteLength(JSON.stringify(first)) < 1024 * 1024);
+  const older = await f.read(id, { readingScope: first.readingScope, cursor: first.nextCursor });
+  assert.deepEqual(
+    [...older.messages, ...first.messages].map((m) => +m.id),
+    Array.from({ length: 40 }, (_, i) => i + 1),
+  );
+  assert.equal(older.nextCursor, undefined);
+});
