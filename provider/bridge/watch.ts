@@ -19,7 +19,7 @@ export type DesktopChange = {
 export type Watch = (
   threadId: string,
   signal: AbortSignal,
-  publish: (event: DesktopChange) => void,
+  publish: (event: DesktopChange) => void | Promise<void>,
 ) => Promise<"closed" | "unsupported" | "disconnected" | "identity">;
 
 type Cursor = { threadId: string; owner: string; version?: string; stop?: boolean };
@@ -63,7 +63,8 @@ export function desktopWatcher(
           if (version && value.incremental === true) event.incremental = true;
         }
         if (version && value.queueBase === version) event.queueOnly = true;
-        publish(event);
+        // Do not advance this cursor past an in-flight authorization check.
+        await publish(event);
         version = value.version;
       }
       return "closed";

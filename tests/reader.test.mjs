@@ -9,6 +9,7 @@ import { setImmediate } from "node:timers/promises";
 import { desktopCatalog } from "../provider/bridge/catalog.ts";
 import { invokeDesktop } from "../provider/bridge/page.ts";
 import { desktopReader } from "../provider/bridge/reader.ts";
+import { desktopWatcher } from "../provider/bridge/watch.ts";
 
 const invoke = Function("return (" + invokeDesktop + ")")();
 
@@ -57,6 +58,9 @@ async function fixture(t, count = 1) {
     turns: new Map(),
     live: new Map(),
     questions: new Map(),
+    lifetime: new AbortController(),
+    listeners: new Set(),
+    cursors: [],
     closed: 0,
     connected: 0,
     requests(method) {
@@ -115,6 +119,10 @@ async function fixture(t, count = 1) {
       getQueryData: () => null,
     },
     client: {
+      subscribe({ listener }) {
+        state.listeners.add(listener);
+        return { [Symbol.dispose]: () => state.listeners.delete(listener) };
+      },
       getConversation(id) {
         state.conversations.push(id);
         return state.live.get(id);
@@ -158,11 +166,22 @@ async function fixture(t, count = 1) {
     home,
     async connect() {
       state.connected++;
-      return { call: (method, args) => invoke(bridge, method, args), close: () => state.closed++ };
+      return {
+        call: (method, args) => invoke(bridge, method, args),
+        watch: desktopWatcher(async (cursor) => {
+          state.cursors.push(cursor);
+          state.nextCursor?.resolve();
+          await state.beforeWatch?.(cursor);
+          return invoke(bridge, "watch", cursor);
+        }),
+        retired: state.lifetime.signal,
+        close: () => state.closed++,
+      };
     },
   });
   t.after(() => {
     assert.equal(state.connected, state.closed);
+    assert.equal(state.listeners.size, 0);
     assert(
       state.requests("thread/list").every((p) => p.currentAccountOnly && p.archived === false),
     );
@@ -181,6 +200,126 @@ async function fixture(t, count = 1) {
   });
   return Object.assign(state, reader);
 }
+
+async function observing(f) {
+  const { id } = f.roots[0];
+  const turnId = randomUUID();
+  const controller = new AbortController();
+  const frames = [];
+  const ready = Promise.withResolvers();
+  let closed;
+  try {
+    await f.read(id, {
+      signal: controller.signal,
+      async onVerified(_scope, observe) {
+        closed = observe(controller.signal, (change) => {
+          frames.push(change);
+          ready.resolve();
+        });
+        await Promise.race([ready.promise, closed]);
+      },
+    });
+  } catch (error) {
+    controller.abort();
+    await closed;
+    throw error;
+  }
+  async function emit(method, params = {}) {
+    f.nextCursor = Promise.withResolvers();
+    for (const listener of f.listeners)
+      listener({ method, params: { threadId: id, turnId, ...params } });
+    await Promise.race([f.nextCursor.promise, closed]);
+  }
+  return { controller, frames, closed, emit, turnId };
+}
+
+test("a live reader rechecks text on its own lease without rereading history", { timeout: 5000 }, async (t) => {
+  const f = await fixture(t);
+  const { controller, frames, closed, emit, turnId } = await observing(f);
+  try {
+    assert.equal(f.connected, 2);
+    assert.equal(f.closed, 1);
+    assert.deepEqual(frames, [{ kind: "ready" }]);
+    const baseline = f.calls.length;
+    await emit("thread/status/changed");
+    assert.deepEqual(frames.at(-1), { kind: "change" });
+    assert.equal(f.calls.length, baseline);
+    await emit("item/started", { item: { id: "a", type: "agentMessage", text: "start" } });
+    assert.deepEqual(frames.at(-1).streams, [{ turnId, itemId: "a", text: "start" }]);
+    assert.deepEqual(f.calls.slice(baseline).map((r) => r.method), ["thread/list", "thread/read"]);
+    const afterText = f.calls.length;
+    await emit("thread/queue/changed");
+    assert.equal(f.calls.length, afterText);
+    assert.equal(frames.length, 3);
+    f.before = () => { throw Error("temporary"); };
+    await emit("item/agentMessage/delta", { itemId: "a", delta: "..." });
+    assert.deepEqual(frames.at(-1), { kind: "change" });
+    f.before = undefined;
+    await emit("item/agentMessage/delta", { itemId: "a", delta: "next" });
+    assert.equal(frames.at(-1).streams[0].text, "start...next");
+    f.before = (method) => {
+      if (method === "thread/read") f.user = "another-account";
+    };
+    await emit("item/agentMessage/delta", { itemId: "a", delta: "private" });
+    assert.equal(await closed, "identity");
+    assert.equal(frames.length, 5);
+    assert.equal(f.requests("thread/items/list").length, 1);
+  } finally {
+    controller.abort();
+    await closed;
+  }
+});
+
+test("a late registration cannot authorize a new account or a replacement peer", { timeout: 5000 }, async (t) => {
+  for (const reason of ["identity", "disconnected"]) {
+    const f = await fixture(t);
+    const controller = new AbortController();
+    if (reason === "identity") f.beforeWatch = () => { f.user = "switched"; };
+    await assert.rejects(f.read(f.roots[0].id, {
+      signal: controller.signal,
+      async onVerified(_scope, observe) {
+        if (reason === "disconnected") f.lifetime = new AbortController();
+        const result = await observe(controller.signal, () => assert.fail("late registration"));
+        assert.equal(result, reason);
+        controller.abort();
+      },
+    }), { name: "AbortError" });
+    assert.equal(f.requests("thread/items/list").length, 0);
+    assert.equal(f.cursors.length, reason === "identity" ? 2 : 0);
+  }
+});
+
+test("a moving path or cancellation during metadata checks cannot publish a queued frame", { timeout: 5000 }, async (t) => {
+  for (const moved of [true, false]) {
+    const f = await fixture(t);
+    const { controller, frames, closed, emit } = await observing(f);
+    try {
+      if (moved) {
+        f.roots[0].cwd = join(f.home, "other");
+        const db = new DatabaseSync(f.path);
+        try {
+          db.prepare("UPDATE local_thread_catalog SET cwd=?").run(f.roots[0].cwd);
+        } finally {
+          db.close();
+        }
+      } else {
+        const count = f.cursors.length;
+        f.before = async () => {
+          await setImmediate();
+          assert.equal(f.cursors.length, count);
+          controller.abort();
+        };
+      }
+      await emit("item/started", { item: { type: "agentMessage", id: "a", text: "private" } });
+      assert.equal(await closed, moved ? "identity" : "closed");
+      assert.deepEqual(frames, [{ kind: "ready" }]);
+      assert.equal(f.requests("thread/items/list").length, 1);
+    } finally {
+      controller.abort();
+      await closed;
+    }
+  }
+});
 
 function history(turnId, length) {
   return Array.from({ length }, (_, i) => ({

@@ -1,4 +1,5 @@
 import { desktopReadingScope, type Call, type DesktopPeer } from "./connection.ts";
+import type { Watch } from "./watch.ts";
 import { appendDesktopSides, listSideChats, readBounded, sideGroup } from "./sides.ts";
 import { desktopCatalog } from "./catalog.ts";
 import { asRecord, unavailable } from "./files.ts";
@@ -23,13 +24,14 @@ import {
 
 type Row = Record<string, unknown>;
 type Config = { home: string; connect: () => Promise<DesktopPeer> };
+type Observe = (signal: AbortSignal, publish: Parameters<Watch>[2]) => ReturnType<Watch>;
 type ReadOptions = {
   signal?: AbortSignal;
   readingScope?: string;
   cursor?: string;
   refresh?: boolean;
   pending?: boolean;
-  onVerified?: (scope: string) => Promise<void>;
+  onVerified?: (scope: string, observe: Observe) => Promise<void>;
 };
 
 const title = (s: unknown) => (typeof s === "string" ? s.trim().slice(0, 112) : "");
@@ -158,6 +160,52 @@ function projectPage(history: Row, turn: Row | null) {
 }
 
 export function desktopReader({ home, connect }: Config) {
+  // The initial read can release its lease while this panel continues observing. A new
+  // connection must start with a new read, never with the old thread's authority.
+  function observeDesktop(
+    id: string,
+    scope: string,
+    check: Awaited<ReturnType<typeof verify>>["check"],
+    retired: AbortSignal | undefined,
+  ): Observe {
+    return async (signal, publish) => {
+      if (signal.aborted) return "closed";
+      if (!retired) return "unsupported";
+      if (retired.aborted) return "disconnected";
+      const peer = await connect().catch(() => undefined);
+      if (!peer) return signal.aborted ? "closed" : "disconnected";
+      try {
+        if (signal.aborted) return "closed";
+        if (peer.retired !== retired || retired.aborted) return "disconnected";
+        if (!peer.watch) return "unsupported";
+        const call = readerCall(peer, signal);
+        return await peer.watch(id, signal, async (event) => {
+          if (signal.aborted || retired.aborted || event.queueOnly) return;
+          if (event.kind === "ready" || event.streams?.length) {
+            try {
+              // Recheck the original path and attachment, then the account immediately
+              // before releasing text. No turn or history request is needed here.
+              check((await verify(home, id, call)).thread);
+              checkScope(scope, await call("projects", scopeOnly));
+            } catch (error) {
+              if (error instanceof DesktopScopeChanged || signal.aborted || retired.aborted) {
+                throw error;
+              }
+              // A transient metadata failure must not expose text or drop a healthy listener.
+              event = { kind: event.kind };
+            }
+          }
+          if (!signal.aborted && !retired.aborted) await publish(event);
+        });
+      } catch (error) {
+        if (signal.aborted) return "closed";
+        return error instanceof DesktopScopeChanged ? "identity" : "disconnected";
+      } finally {
+        peer.close();
+      }
+    };
+  }
+
   async function catalog(requested?: unknown, signal?: AbortSignal) {
     signal?.throwIfAborted();
     const peer = await connect();
@@ -264,7 +312,10 @@ export function desktopReader({ home, connect }: Config) {
       checkScope(options.readingScope ?? readingScope, projects);
       signal?.throwIfAborted();
       if (readingScope && !cursor && !refresh) {
-        await options.onVerified?.(readingScope);
+        await options.onVerified?.(
+          readingScope,
+          observeDesktop(id, readingScope, initial.check, peer.retired),
+        );
         signal?.throwIfAborted();
       }
       const [history, turn, children] = await Promise.all([
