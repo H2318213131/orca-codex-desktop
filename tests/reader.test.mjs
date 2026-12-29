@@ -460,6 +460,9 @@ test("pending reads cover the 50th item and attribute terminal receipts only to 
     old = randomUUID();
   f.items = history(turnId, 65);
   f.items[49].item = { type: "userMessage", id: "receipt", clientId, content: [] };
+  const incomplete = randomUUID();
+  f.items[51].item = { type: "userMessage", clientId: incomplete, content: [] };
+  f.items[52] = { item: { type: "userMessage", id: "no-turn", clientId: incomplete, content: [] } };
   f.items[50] = {
     turnId: randomUUID(),
     item: {
@@ -477,6 +480,7 @@ test("pending reads cover the 50th item and attribute terminal receipts only to 
     assert.equal(result.nextCursor, "page:60");
     assert.equal(result.deliveries[clientId], status === "inProgress" ? "received" : status);
     assert.equal(result.deliveries[old], "received");
+    assert.equal(result.deliveries[incomplete], undefined);
     assert.equal(result.messages.find((m) => m.id === "other").text, "[附件]");
     assert(!JSON.stringify(result).includes("private bytes"));
   }
@@ -485,6 +489,32 @@ test("pending reads cover the 50th item and attribute terminal receipts only to 
   f.roots[0].status = { type: "idle" };
   f.turns.set(id, { id: "bad", status: "completed" });
   assert.equal((await f.read(id)).latestTurnId, undefined);
+});
+
+test("restricted or shared roots cannot grant access to their bodies or registered sides", async (t) => {
+  const f = await fixture(t);
+  const root = f.roots[0];
+  const child = f.side("child");
+  const first = await f.read(root.id);
+  assert.equal(first.sides[0].id, child.id);
+  f.calls.length = 0;
+  for (root.threadAccess of ["restricted", "shared"]) {
+    assert.deepEqual((await f.catalog()).threads, []);
+    await assert.rejects(f.read(root.id), { code: "forbidden" });
+    await assert.rejects(f.read(child.id), { code: "forbidden" });
+  }
+  root.threadAccess = undefined;
+  f.before = (method) => {
+    if (method === "thread/read") root.access = "restricted";
+  };
+  await assert.rejects(f.read(root.id), { code: "forbidden" });
+  assert.equal(f.requests("thread/items/list").length, 0);
+  root.access = undefined;
+  f.before = (method) => {
+    if (method === "thread/items/list") root.threadAccess = "shared";
+  };
+  await assert.rejects(f.read(root.id), { code: "forbidden" });
+  assert.equal(f.requests("thread/items/list").length, 1);
 });
 
 test("side discovery uses paginated metadata and a verified attachment, never root bodies", async (t) => {

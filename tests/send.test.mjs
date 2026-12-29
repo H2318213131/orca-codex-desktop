@@ -11,6 +11,7 @@ import {
   createNonSecureContextUuid,
 } from "../plugin/src/submission.ts";
 import { sendToIdle, startChat, writable } from "../provider/bridge/send.ts";
+import { sessionTools } from "../provider/bridge/session.ts";
 import { directory } from "../provider/bridge/threads.ts";
 
 test("a verified receipt can beat a lost reply without completing a newer submission", async () => {
@@ -104,16 +105,31 @@ async function fixture(t) {
     connect: async () => ({
       async call(method, params) {
         native.calls.push({ method, params });
-        if (method === "projects" && params.readingScopeOnly && params.readingScope)
+        native.before?.(method, params);
+        if (method === "projects" && params.readingScope)
           return { status: "ok", readingScope: native.owner };
         if (method === "thread/list" && params.currentAccountOnly)
           return { data: [{ id, cwd: home }] };
         if (method === "thread/read" || method === "thread/resume") {
           const type = method === "thread/read" ? native.state : native.resumed;
-          return { thread: { id, cwd: home, status: { type } } };
+          return { thread: { id, cwd: home, status: { type }, access: native.access } };
         }
         if (method === "turn/start") return native.turn();
         if (method === "createChat") return native.created();
+        if (method === "permissionOptions") {
+          return {
+            status: "ok",
+            permission: {
+              revision: "c".repeat(64),
+              current: "default",
+              choices: ["default", "read-only"],
+              busy: false,
+            },
+          };
+        }
+        if (method === "modelOptions") return { models: [] };
+        if (method === "mcpStatus") return { status: "ok", servers: [] };
+        if (method === "changePermission") return { status: "ok" };
         throw Error("unexpected method");
       },
       close() {
@@ -213,4 +229,98 @@ test("authorization is checked again after resume, even on Desktop builds withou
   assert.equal(calls("projects").length, 0);
   assert.equal(calls("thread/resume").length, 1);
   assert.equal(calls("turn/start").length, 0);
+});
+
+test("never acknowledge a late send or creation for a different reader", async (t) => {
+  const { native, peer, send, calls } = await fixture(t);
+  const owner = native.owner;
+  native.before = (method) => {
+    if (method === "turn/start" || method === "createChat") native.owner = "b".repeat(64);
+  };
+  const request = randomUUID();
+  assert.equal((await send(request)).status, "unknown");
+  assert.equal((await send(request)).status, "unknown");
+  native.owner = owner;
+  const action = { kind: "createProjectlessChat", request: randomUUID(), text: "new" };
+  assert.equal((await startChat(peer, action)).status, "unknown");
+  assert.equal(calls("turn/start").length, 1);
+  assert.equal(calls("createChat").length, 1);
+  native.owner = owner;
+  native.before = (method) => {
+    if (method === "turn/start") native.allowed = false;
+  };
+  assert.equal((await send(randomUUID())).status, "unknown");
+  assert.equal(calls("turn/start").length, 2);
+});
+
+test("settings cannot be read or changed across accounts even with identical IDs and revisions", async (t) => {
+  const { cfg, id, native, calls, send } = await fixture(t);
+  const tools = sessionTools(cfg);
+  const scope = native.owner;
+  const inspect = (section = "options") => tools.inspect(id, section, scope);
+  const { menu } = await inspect();
+  assert.deepEqual(
+    calls("projects").map((c) => c.params),
+    [{ readingScope: true }, { readingScope: true, readingScopeOnly: true }],
+  );
+  const action = {
+    kind: "configure",
+    id,
+    revision: menu.revision,
+    option: "permission",
+    value: "read-only",
+    confirmed: true,
+  };
+  const configure = () => tools.configure(action, async () => native.allowed, scope);
+  const forbidden = { code: "forbidden" };
+  native.owner = "b".repeat(64);
+  await assert.rejects(inspect(), forbidden);
+  await assert.rejects(configure(), forbidden);
+  assert.equal(calls("permissionOptions").length, 1);
+  native.owner = scope;
+  native.access = "restricted";
+  await assert.rejects(inspect(), forbidden);
+  await assert.rejects(configure(), forbidden);
+  assert.equal((await send(randomUUID())).status, "unavailable");
+  assert.equal(calls("turn/start").length, 0);
+  native.access = undefined;
+  for (const [method, run] of [
+    ["mcpStatus", () => inspect("mcp")],
+    ["permissionOptions", inspect],
+    ["permissionOptions", configure],
+    ["changePermission", configure],
+  ]) {
+    native.owner = scope;
+    native.before = (called) => {
+      if (called === method) native.owner = "b".repeat(64);
+    };
+    await assert.rejects(run(), forbidden);
+    assert.equal(calls("changePermission").length, method === "changePermission" ? 1 : 0);
+  }
+  native.owner = scope;
+  native.before = undefined;
+  assert.deepEqual(await configure(), { status: "ok" });
+  assert.equal(calls("changePermission").length, 2);
+  native.before = (method) => {
+    if (method === "changePermission") native.allowed = false;
+  };
+  assert.deepEqual(await configure(), { status: "unknown" });
+  assert.equal(calls("changePermission").length, 3);
+});
+
+test("older builds keep verified session settings without cross-owner reuse", async (t) => {
+  const { cfg, id, native, calls } = await fixture(t);
+  const tools = sessionTools(cfg);
+  native.owner = undefined;
+  const { menu } = await tools.inspect(id, "options");
+  assert.equal(menu.permission.current, "default");
+  assert.equal(calls("thread/list").length, 2);
+  assert.equal(calls("thread/read").length, 2);
+  assert.deepEqual(
+    calls("projects").map((c) => c.params),
+    [{ readingScope: true }],
+  );
+  native.owner = "a".repeat(64);
+  await assert.rejects(tools.inspect(id, "options"), { code: "forbidden" });
+  assert.equal(calls("permissionOptions").length, 1);
 });

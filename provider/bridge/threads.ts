@@ -1,5 +1,5 @@
 import { isAbsolute, resolve } from "node:path";
-import type { Call } from "./connection.ts";
+import { desktopReadingScope, type Call } from "./connection.ts";
 import { asRecord, unavailable } from "./files.ts";
 import { desktopCatalog } from "./catalog.ts";
 
@@ -48,6 +48,7 @@ export function checkedThread(row: Thread, value: unknown) {
   if (
     !cwd ||
     thread?.id !== row.id ||
+    thread.access ||
     directory(thread.cwd) !== cwd ||
     thread.parentThreadId ||
     asRecord(thread.source)?.subAgent ||
@@ -108,6 +109,18 @@ export class DesktopScopeChanged extends Error {
   }
 }
 
+export const scopeOnly = { readingScope: true, readingScopeOnly: true };
+
+export function checkScope(expected: string | undefined, result: Row | null) {
+  if (result?.status !== "ok") throw unavailable();
+  if (desktopReadingScope(result) !== expected) throw new DesktopScopeChanged();
+}
+
+// Older Desktop builds rely on verify() for each request and cannot authorize a live cursor.
+export async function verifyReader(call: Call, scope?: string) {
+  if (scope !== undefined) checkScope(scope, await call("projects", scopeOnly));
+}
+
 export function attached(row: Record<string, unknown>, parent: string, cwd: string) {
   return (
     typeof row.id === "string" &&
@@ -166,6 +179,7 @@ export async function verify(home: string, id: string, call: Call) {
   if (
     !current ||
     !cwd ||
+    row.access ||
     directory(row.cwd) !== cwd ||
     row.parentThreadId ||
     row.archived ||
@@ -179,10 +193,10 @@ export async function verify(home: string, id: string, call: Call) {
     const thread = asRecord(value);
     if (!thread || thread.id !== id) throw unavailable();
     if (
+      thread.access ||
       (!side && (thread.attachedToThreadId || thread.ephemeral)) ||
       (side &&
         (desktopSide(home, id) !== side ||
-          thread.access ||
           side.cwd !== cwd ||
           thread.forkedFromId !== owner ||
           (side.persistent

@@ -5,6 +5,7 @@ import { desktopCatalog } from "./catalog.ts";
 import { asRecord, unavailable } from "./files.ts";
 import {
   checkedThread,
+  checkScope,
   codexAgentTitle,
   defaultRecentRange,
   desktopSide,
@@ -16,8 +17,10 @@ import {
   recentRangeLabel,
   recentRanges,
   rememberDesktopSide,
+  scopeOnly,
   uuid,
   verify,
+  verifyReader,
   visibleActivity,
   type LocalCodexThread,
 } from "./threads.ts";
@@ -80,13 +83,7 @@ function readerCall(peer: DesktopPeer, signal?: AbortSignal): Call {
   };
 }
 
-const scopeOnly = { readingScope: true, readingScopeOnly: true };
 const withLayout = { readingScope: true, opening: true };
-
-function checkScope(expected: string | undefined, result: Row) {
-  if (result.status !== "ok") throw unavailable();
-  if (desktopReadingScope(result) !== expected) throw new DesktopScopeChanged();
-}
 
 // Orca's listDesktopThreads, retaining the plugin's current-account-only filter.
 // Never fall back to thread/read when Desktop did not list a local index entry.
@@ -140,8 +137,8 @@ function projectPage(history: Row, turn: Row | null) {
     if (!user && item.type !== "agentMessage") continue;
     const turnId = typeof row.turnId === "string" ? row.turnId : undefined;
     const id = typeof item.id === "string" ? item.id : undefined;
-    if (user && typeof item.clientId === "string" && item.clientId) {
-      const outcome = turnId && turn?.id === turnId ? turn.status : null;
+    if (user && id && turnId && typeof item.clientId === "string" && item.clientId) {
+      const outcome = turn?.id === turnId ? turn.status : null;
       deliveries[item.clientId] =
         outcome === "completed" || outcome === "failed" || outcome === "interrupted"
           ? outcome
@@ -186,7 +183,7 @@ export function desktopReader({ home, connect }: Config) {
               // Recheck the original path and attachment, then the account immediately
               // before releasing text. No turn or history request is needed here.
               check((await verify(home, id, call)).thread);
-              checkScope(scope, await call("projects", scopeOnly));
+              await verifyReader(call, scope);
             } catch (error) {
               if (error instanceof DesktopScopeChanged || signal.aborted || retired.aborted) {
                 throw error;
@@ -231,7 +228,6 @@ export function desktopReader({ home, connect }: Config) {
             const { status, updated } = checkedThread(source, raw);
             const row = live.place(source, source.native);
             const inspect =
-              !raw.access &&
               status.type !== "systemError" &&
               (status.type === "active" ||
                 raw.hasPendingAsync === true ||

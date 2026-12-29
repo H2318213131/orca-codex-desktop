@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import * as z from "zod";
 import { localCodexModels, modelChange, nextTurnSettings, resolveModelChange } from "./model.ts";
 import { codexQuotaLines, desktopCodexQuota } from "./quota.ts";
-import { desktopSide, verify } from "./threads.ts";
+import { checkScope, DesktopScopeChanged, desktopSide, verify, verifyReader } from "./threads.ts";
 import type { Call, DesktopPeer } from "./connection.ts";
 
 const permission = z.strictObject({
@@ -49,13 +49,18 @@ type Control = { key: string; label: string; current: string; choices: Choice[] 
 const str = (s: unknown) => (typeof s === "string" ? s : "");
 const row = (value: string, label = value) => ({ value, label });
 
-async function readOptions(home: string, id: string, call: Call) {
-  const { thread, status } = await verify(home, id, call);
+async function readOptions(home: string, id: string, call: Call, scope?: string) {
+  // The pin lookup can establish the owner before reading any settings.
+  const [{ thread, status }, project] = await Promise.all([
+    verify(home, id, call),
+    call("projects", { readingScope: true }).catch(() => null),
+  ]);
+  if (scope !== undefined || project?.status === "ok") checkScope(scope, project);
   if (!thread || thread.ephemeral || typeof thread.cwd !== "string") throw Error("unavailable");
   const side = desktopSide(home, id);
   if (side && !side.persistent) throw Error("unavailable");
   const target = { threadId: id, cwd: thread.cwd, parent: side?.parent };
-  const [access, options, project] = await Promise.all([
+  const [access, options] = await Promise.all([
     call("permissionOptions", target).catch(() => null),
     call("modelOptions", {
       threadId: id,
@@ -64,7 +69,6 @@ async function readOptions(home: string, id: string, call: Call) {
       attachedToThreadId: side?.parent,
       refresh: true,
     }).catch(() => null),
-    call("projects", {}).catch(() => null),
   ]);
   const priv = permission.safeParse(access?.permission).data;
   const attach = access?.status === "ok" && access.needsAttach === true;
@@ -151,18 +155,24 @@ async function readOptions(home: string, id: string, call: Call) {
 
 export function sessionTools({ home, connect }: Config) {
   return {
-    async inspect(id: string, section: string) {
+    async inspect(id: string, section: string, scope?: string) {
       const peer = await connect();
       try {
         if (section === "options") {
           // The first turn can start before the chat appears in the current account index.
-          const options = await readOptions(home, id, peer.call).catch(async () => {
+          const options = await readOptions(home, id, peer.call, scope).catch(async (error) => {
+            if (!(error instanceof DesktopScopeChanged && error.reason === "unlisted")) throw error;
+            await verifyReader(peer.call, scope);
             await new Promise((resolve) => setTimeout(resolve, 750));
-            return readOptions(home, id, peer.call);
+            return readOptions(home, id, peer.call, scope);
           });
+          await verifyReader(peer.call, scope);
           return { menu: options.menu };
         }
-        const before = await verify(home, id, peer.call);
+        const [before] = await Promise.all([
+          verify(home, id, peer.call),
+          verifyReader(peer.call, scope),
+        ]);
         let lines: string[];
         if (section === "status") {
           const quota = await peer.call("desktopQuota", {});
@@ -177,13 +187,14 @@ export function sessionTools({ home, connect }: Config) {
           );
         } else throw Error("invalid");
         const after = await verify(home, id, peer.call);
+        await verifyReader(peer.call, scope);
         if (!before.thread || before.thread.cwd !== after.thread?.cwd) throw Error("stale");
         return { lines };
       } finally {
         peer.close();
       }
     },
-    async configure(raw: unknown, allowed: () => Promise<boolean>) {
+    async configure(raw: unknown, allowed: () => Promise<boolean>, scope?: string) {
       const action = request.safeParse(raw).data;
       if (!action) return { status: "invalid" };
       const { id, option, value } = action;
@@ -194,13 +205,17 @@ export function sessionTools({ home, connect }: Config) {
           home,
           id,
           peer.call,
+          scope,
         );
         if (menu.revision !== action.revision) return { status: "stale" };
         if (menu.busy && (option !== "permission" || menu.permission?.busy !== false)) return { status: "busy" };
         const write: Call = async (method, params) => {
+          await verifyReader(peer.call, scope);
           if (!(await allowed())) return { status: "cancelled" };
           attempted = true;
-          return peer.call(method, params);
+          const result = await peer.call(method, params);
+          await verifyReader(peer.call, scope);
+          return (await allowed()) ? result : { status: "unknown" };
         };
         let result;
         if (option === "permission") {
@@ -255,7 +270,8 @@ export function sessionTools({ home, connect }: Config) {
           if (result.ok === true) return { status: "ok" };
         }
         return { status: typeof result.status === "string" ? result.status : "unknown" };
-      } catch {
+      } catch (error) {
+        if (error instanceof DesktopScopeChanged) throw error;
         return { status: attempted ? "unknown" : "unavailable" };
       } finally {
         peer.close();

@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import { appendFile, mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import * as z from "zod";
-import { desktopReadingScope, type Call, type DesktopPeer } from "./connection.ts";
+import type { Call, DesktopPeer } from "./connection.ts";
 import { asRecord, unhandledCodexCommand } from "./files.ts";
-import { directory, uuid, verify } from "./threads.ts";
+import { directory, uuid, verify, verifyReader } from "./threads.ts";
 
 type Config = {
   home: string;
@@ -36,23 +36,19 @@ export function writable(cfg: Config, allowed: () => Promise<boolean>, scope?: s
     scope,
     async connect() {
       const peer = await cfg.connect();
-      let dispatched = false;
       async function current() {
-        if (scope !== undefined) {
-          const owner = await peer.call("projects", { readingScope: true, readingScopeOnly: true });
-          if (desktopReadingScope(owner) !== scope) return false;
-        }
+        await verifyReader(peer.call, scope);
         // A panel may have closed or lost permission while checking the current owner.
         return allowed();
       }
+      const permitted = () => current().catch(() => false);
       return {
         close: peer.close,
-        // A cached success bypasses the guarded write. Verify it on this connection too.
-        confirmReceipt: async () => dispatched || current(),
+        // A live RPC can outlast its reader, just as a saved receipt can.
+        confirmReceipt: permitted,
         async call(method, params) {
           if (method === "thread/resume" || method === "turn/start" || method === "createChat") {
-            if (!(await current())) throw new DispatchDenied();
-            dispatched = method !== "thread/resume";
+            if (!(await permitted())) throw new DispatchDenied();
           }
           return peer.call(method, params);
         },
