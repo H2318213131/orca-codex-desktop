@@ -36,17 +36,25 @@ test("opening the panel reads only the directory and preserves an unsent draft o
   await panel.type({ label: "消息" }, "Keep me");
   await panel.press({ text: "发送" });
   assert.equal(panel.valueOf({ label: "消息" }), "Keep me");
-  assert.deepEqual(calls.at(-1), { kind: "send", id: "t", text: "Keep me" });
+  const sent = calls.at(-1);
+  if (sent?.kind !== "send") throw Error("expected an explicit send");
+  assert.ok(/^[0-9a-f-]{36}$/.test(sent.request));
+  assert.deepEqual(sent, { kind: "send", id: "t", text: "Keep me", request: sent.request });
   assert.deepEqual(panel.errors, []);
   assert.deepEqual(panel.warnings, []);
 });
 test("no project is selected implicitly", async () => {
   let sent: Action | undefined;
+  const opened: string[] = [];
   panel = await mount(ui, {
     host: mockHost({
       requests: {
         desktop: (action: Action) => {
           if (action.kind === "list") return data;
+          if (action.kind === "read") {
+            opened.push(action.id);
+            return { messages: [], active: true, enabled: true, partial: false, sides: [] };
+          }
           sent = action;
           return { id: "created" };
         },
@@ -56,7 +64,10 @@ test("no project is selected implicitly", async () => {
   await panel.press({ text: "新聊天" });
   await panel.type({ label: "消息" }, "Hello");
   await panel.press({ text: "发送" });
-  assert.deepEqual(sent, { kind: "create", project: null, text: "Hello" });
+  if (sent?.kind !== "create") throw Error("expected create");
+  assert.ok(/^[0-9a-f-]{36}$/.test(sent.request));
+  assert.deepEqual(sent, { kind: "create", project: null, text: "Hello", request: sent.request });
+  assert.deepEqual(opened, ["created"]);
   assert.deepEqual(panel.errors, []);
 });
 test("read-only panel offers no send actions", async () => {
@@ -93,7 +104,8 @@ test("pinned side chat and waiting state keep their own target and usage", async
       requests: {
         desktop: (action: Action) => {
           if (action.kind === "list") return { ...data, threads };
-          assert.deepEqual(action, { kind: "read", id: "side" });
+          if (action.kind !== "read") throw Error("unexpected action");
+          assert.deepEqual(action, { kind: "read", id: "side", visit: action.visit });
           return {
             active: true,
             state: "waiting",
@@ -444,30 +456,237 @@ test("selecting a permission opens confirmation, cancellation and typed slash co
 test("an in-progress chat permits only explicit permission changes when the live menu allows them", async () => {
   const calls: Action[] = [];
   const menu = {
-    revision: "b".repeat(64), name: "Example", busy: true, pinned: false, attach: false, controls: [],
-    permission: { current: "workspace", choices: ["read-only", "workspace"], active: true, busy: false },
+    revision: "b".repeat(64),
+    name: "Example",
+    busy: true,
+    pinned: false,
+    attach: false,
+    controls: [],
+    permission: {
+      current: "workspace",
+      choices: ["read-only", "workspace"],
+      active: true,
+      busy: false,
+    },
   };
   panel = await mount(ui, {
     host: mockHost({
-      requests: {desktop: (action: Action) => {
-        calls.push(action);
-        if (action.kind === "list") return data;
-        if (action.kind === "read") return { enabled: true, active: true, partial: false, sides: [], messages: [] };
-        if (action.kind === "configure") return { updated: true };
-        return {menu,canManage:true};
-      }},
+      requests: {
+        desktop: (action: Action) => {
+          calls.push(action);
+          if (action.kind === "list") return data;
+          if (action.kind === "read")
+            return { enabled: true, active: true, partial: false, sides: [], messages: [] };
+          if (action.kind === "configure") return { updated: true };
+          return { menu, canManage: true };
+        },
+      },
     }),
   });
-  await panel.press({testId:"t"});
-  await panel.press({text:"会话设置"});
-  assert.equal(panel.find({label:"权限"})?.disabled, false);
-  assert.ok(panel.find({text:/审查方式/}));
-  await panel.select({label:"权限"},"read-only");
-  assert.equal(calls.filter(c=>c.kind==="configure").length,0);
-  await panel.press({text:"确认更改"});
-  assert.deepEqual(calls.filter(c=>c.kind==="configure"),[{kind:"configure",id:"t",revision:menu.revision,option:"permission",value:"read-only",confirmed:true}]);
-  menu.permission.busy=true;
-  await panel.press({text:"会话设置"});
-  assert.equal(panel.find({label:"权限"})?.disabled,true);
+  await panel.press({ testId: "t" });
+  await panel.press({ text: "会话设置" });
+  assert.equal(panel.find({ label: "权限" })?.disabled, false);
+  assert.ok(panel.find({ text: /审查方式/ }));
+  await panel.select({ label: "权限" }, "read-only");
+  assert.equal(calls.filter((c) => c.kind === "configure").length, 0);
+  await panel.press({ text: "确认更改" });
+  assert.deepEqual(
+    calls.filter((c) => c.kind === "configure"),
+    [
+      {
+        kind: "configure",
+        id: "t",
+        revision: menu.revision,
+        option: "permission",
+        value: "read-only",
+        confirmed: true,
+      },
+    ],
+  );
+  menu.permission.busy = true;
+  await panel.press({ text: "会话设置" });
+  assert.equal(panel.find({ label: "权限" })?.disabled, true);
   assert.deepEqual(panel.errors, []);
+});
+
+// Replay only synthetic panel messages; no attached Desktop is needed.
+test("live replies stay on their own turn, stop on hide and recheck after a return", async () => {
+  const pending: Array<(value: { live: "closed" }) => void> = [];
+  const calls: Action[] = [];
+  let token = 0;
+  panel = await mount(ui, {
+    host: mockHost({
+      requests: {
+        desktop: (a: Action) => {
+          calls.push(a);
+          if (a.kind === "list") return data;
+          if (a.kind === "follow")
+            return new Promise<{ live: "closed" }>((done) => pending.push(done));
+          if (a.kind === "leave") {
+            pending.shift()?.({ live: "closed" });
+            return { live: "closed" as const };
+          }
+          if (a.kind === "read") token++;
+          return {
+            token: "w" + token,
+            latestTurnId: "turn",
+            active: true,
+            enabled: true,
+            sides: [],
+            partial: false,
+            messages: [{ user: false, turnId: "turn", id: "a", text: "pre" }],
+          };
+        },
+      },
+    }),
+  });
+  // The test kit's settled() awaits *all* host calls. A real follow stays pending
+  // until a leave or identity change; finish that lifecycle before awaiting the press.
+  const uiPanel = panel;
+  const work: Promise<void>[] = [];
+  async function until(condition: () => boolean) {
+    for (let i = 0; i < 200 && !condition(); i++) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+    assert.ok(condition());
+  }
+  const frame = (token: string, text: string, turnId = "turn") => {
+    work.push(uiPanel.post("desktop.changed", { token, streams: [{ turnId, itemId: "a", text }] }));
+  };
+  try {
+    work.push(panel.press({ testId: "t" }));
+    await until(() => pending.length === 1);
+    frame("w1", "prefix");
+    await until(() => JSON.stringify(uiPanel.tree()).includes("prefix"));
+    assert.ok(panel.find({ text: "实时更新" }));
+    frame("w1", "pre-from-another-turn", "other");
+    assert.deepEqual(
+      calls.map((a) => a.kind),
+      ["list", "read", "follow"],
+    );
+    work.push(panel.post("desktop.changed", { token: "w1", dirty: true }));
+    await until(() => calls.some((a) => a.kind === "refresh"));
+    assert.ok(!JSON.stringify(panel.tree()).includes("pre-from-another-turn"));
+    work.push(panel.setVisible(false));
+    await until(() => pending.length === 0);
+    await Promise.all(work);
+    assert.equal(calls.filter((a) => a.kind === "leave").length, 1);
+    work.push(panel.setVisible(true));
+    await until(() => pending.length === 1);
+    assert.equal(token, 2);
+    frame("w1", "pre-revoked");
+    frame("w2", "present");
+    await until(() => JSON.stringify(uiPanel.tree()).includes("present"));
+    assert.ok(!JSON.stringify(panel.tree()).includes("pre-revoked"));
+    work.push(panel.post("desktop.changed", { token: "w2", revoked: true }));
+    await until(() => pending.length === 0);
+    await Promise.all(work);
+    assert.ok(!JSON.stringify(panel.tree()).includes("present"));
+    assert.ok(panel.find({ text: /访问权限有变化/ }));
+    assert.deepEqual(panel.errors, []);
+    assert.deepEqual(panel.warnings, []);
+  } finally {
+    for (const resolve of pending.splice(0)) resolve({ live: "closed" });
+    await Promise.allSettled(work);
+  }
+});
+
+test("an unknown submission survives a refresh until the same receipt, even after retyping", async () => {
+  let request = "",
+    reads = 0,
+    sends = 0;
+  panel = await mount(ui, {
+    host: mockHost({
+      requests: {
+        desktop(a: Action) {
+          if (a.kind === "list") return data;
+          if (a.kind === "send") {
+            sends++;
+            request = a.request;
+            return { error: "unconfirmed" };
+          }
+          if (a.kind !== "read") throw Error("unexpected write");
+          reads++;
+          return {
+            messages: [],
+            active: false,
+            enabled: true,
+            sides: [],
+            partial: false,
+            ...(request
+              ? {
+                  receipt: {
+                    request: reads === 2 ? "other" : request,
+                    state: "completed" as const,
+                  },
+                }
+              : {}),
+          };
+        },
+      },
+    }),
+  });
+  await panel.press({ testId: "t" });
+  await panel.type({ label: "消息" }, "first");
+  await panel.press({ text: "发送" });
+  await panel.press({ text: "刷新" });
+  assert.ok(panel.find({ text: "我已在官方应用核对" }));
+  assert.equal(panel.valueOf({ label: "消息" }), "first");
+  await panel.type({ label: "消息" }, "next", { replace: true });
+  await panel.type({ label: "消息" }, "first", { replace: true });
+  await panel.press({ text: "刷新" });
+  assert.equal(panel.find({ text: "我已在官方应用核对" }), null);
+  assert.equal(panel.valueOf({ label: "消息" }), "first");
+  assert.equal(sends, 1);
+  assert.deepEqual(panel.errors, []);
+});
+
+test("native cursor paging is explicit, retains the latest page and avoids marking it read", async () => {
+  const calls: Action[] = [];
+  panel = await mount(ui, {
+    host: mockHost({
+      requests: {
+        desktop(a: Action) {
+          calls.push(a);
+          if (a.kind === "list")
+            return { ...data, threads: [{ ...data.threads[0]!, unread: true }] };
+          if (a.kind === "read")
+            return {
+              messages: [{ user: true, text: "latest" }],
+              unread: true,
+              active: false,
+              before: "older",
+              enabled: false,
+              partial: false,
+              sides: [],
+            };
+          if (a.kind !== "older" || a.before !== "older") throw Error("unexpected action");
+          return {
+            messages: [{ user: true, text: "first" }],
+            active: false,
+            enabled: false,
+            partial: false,
+            sides: [],
+          };
+        },
+      },
+    }),
+  });
+  await panel.select({ label: "范围" }, "unread");
+  await panel.press({ testId: "t" });
+  assert.deepEqual(
+    calls.map((a) => a.kind),
+    ["list", "read"],
+  );
+  assert.ok(panel.find({ text: "latest" }));
+  await panel.press({ text: "更早的消息" });
+  assert.ok(panel.find({ text: "first" }));
+  await panel.press({ text: "返回最新" });
+  assert.ok(panel.find({ text: "latest" }));
+  assert.deepEqual(
+    calls.map((a) => a.kind),
+    ["list", "read", "older"],
+  );
+  assert.deepEqual(panel.errors, []);
+  assert.deepEqual(panel.warnings, []);
 });

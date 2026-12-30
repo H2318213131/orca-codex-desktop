@@ -113,24 +113,29 @@ async function readOptions(home: string, id: string, call: Call, scope?: string)
   const title = str(thread.name);
   const revision = createHash("sha256")
     .update(
-      JSON.stringify(priv?.active ? [id,thread.cwd,thread.attachedToThreadId,priv] : [
-        id,
-        thread.cwd,
-        thread.updatedAt,
-        thread.attachedToThreadId,
-        title,
-        priv,
-        attach,
-        pinned,
-        model,
-        effort,
-        settings,
-        controls,
-      ]),
+      JSON.stringify(
+        priv?.active
+          ? [id, thread.cwd, thread.attachedToThreadId, priv]
+          : [
+              id,
+              thread.cwd,
+              thread.updatedAt,
+              thread.attachedToThreadId,
+              title,
+              priv,
+              attach,
+              pinned,
+              model,
+              effort,
+              settings,
+              controls,
+            ],
+      ),
     )
     .digest("hex");
   const fresh = await verify(home, id, call);
-  const active = status.type === "active" && fresh.status.type === "active" && priv?.active === true;
+  const active =
+    status.type === "active" && fresh.status.type === "active" && priv?.active === true;
   if (fresh.thread?.cwd !== thread.cwd || (!active && fresh.thread.updatedAt !== thread.updatedAt))
     throw Error("stale");
   const busy = status.type === "active" || fresh.status.type === "active" || priv?.busy === true;
@@ -147,7 +152,14 @@ async function readOptions(home: string, id: string, call: Call, scope?: string)
       pinned,
       controls,
       name: title.slice(0, 60),
-      permission: priv ? { current: priv.current, choices: priv.choices, active, busy: priv.busy || (busy && !active) } : undefined,
+      permission: priv
+        ? {
+            current: priv.current,
+            choices: priv.choices,
+            active,
+            busy: priv.busy || (busy && !active),
+          }
+        : undefined,
     },
     priv,
   };
@@ -208,7 +220,8 @@ export function sessionTools({ home, connect }: Config) {
           scope,
         );
         if (menu.revision !== action.revision) return { status: "stale" };
-        if (menu.busy && (option !== "permission" || menu.permission?.busy !== false)) return { status: "busy" };
+        if (menu.busy && (option !== "permission" || menu.permission?.busy !== false))
+          return { status: "busy" };
         const write: Call = async (method, params) => {
           await verifyReader(peer.call, scope);
           if (!(await allowed())) return { status: "cancelled" };

@@ -7,9 +7,10 @@ const stream = z.strictObject({
   itemId: z.string().min(1).max(256),
   text: z.string().max(32768),
 });
-const streams = z.array(stream).max(8).refine(
-  (rows) => rows.reduce((sum, row) => sum + row.text.length, 0) <= 48000,
-);
+const streams = z
+  .array(stream)
+  .max(8)
+  .refine((rows) => rows.reduce((sum, row) => sum + row.text.length, 0) <= 48000);
 export type DesktopChange = {
   kind: "ready" | "change";
   incremental?: boolean;

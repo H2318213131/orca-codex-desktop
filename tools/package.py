@@ -12,8 +12,10 @@ out.mkdir(exist_ok=True)
 target = out / f"{manifest['id']}-{manifest['version']}.zip"
 paths = [
     'orca-plugin.json', 'README.md',
-    'src/panel.tsx', 'src/Skydive.tsx', 'src/protocol.ts','src/SessionControls.tsx',
+    'src/panel.tsx', 'src/Skydive.tsx', 'src/protocol.ts', 'src/SessionControls.tsx',
+    'src/submission.ts', 'src/follow.ts', 'src/timeline.ts',
     'worker/main.mjs', 'worker/connection.mjs', 'worker/skydive.mjs',
+    'worker/session.mjs', 'worker/watch.mjs',
     'runtime/provider.cjs', 'runtime/NOTICE.txt',
     'scripts/native-codex/desktop.ps1', 'scripts/native-codex/verify.ps1',
     'scripts/native-codex/open.ps1', 'scripts/native-codex/startup.ps1',

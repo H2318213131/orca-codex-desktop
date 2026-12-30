@@ -41,25 +41,39 @@ test("the list peeks only at eligible loaded metadata, without opening conversat
   const rows = [
     { id, source: "cli", cwd: "C:\\fixture", status: { type: "idle" }, updatedAt: 1 },
     ...["shared", "restricted"].map((threadAccess) => ({
-      id: randomUUID(), source: "cli", cwd: "C:\\fixture", threadAccess,
+      id: randomUUID(),
+      source: "cli",
+      cwd: "C:\\fixture",
+      threadAccess,
     })),
   ];
   const state = { firstUnread: { type: "turn", private: "secret" }, revision: randomUUID() };
-  const peeked = [], requests = [];
+  const peeked = [],
+    requests = [];
   let opened = 0;
   const bridge = {
     managerId: "tR6j",
     scope: {},
-    runtime: { c: { QyeS: { exports: { V: (_scope, key) => {
-      peeked.push(key);
-      return {
-        latestTurnId: turnId,
-        latestTurnStatus: "completed",
-        unansweredAsyncQuestions: { turnId, status: "completed", questionIds: ["secret"] },
-      };
-    } } } } },
+    runtime: {
+      c: {
+        QyeS: {
+          exports: {
+            V: (_scope, key) => {
+              peeked.push(key);
+              return {
+                latestTurnId: turnId,
+                latestTurnStatus: "completed",
+                unansweredAsyncQuestions: { turnId, status: "completed", questionIds: ["secret"] },
+              };
+            },
+          },
+        },
+      },
+    },
     client: {
-      getConversation() { opened++; },
+      getConversation() {
+        opened++;
+      },
       async sendRequest(method, args) {
         requests.push(method);
         assert(!("checkPendingAsync" in args));
@@ -70,9 +84,11 @@ test("the list peeks only at eligible loaded metadata, without opening conversat
       },
     },
   };
-  const list = () => call(bridge, "thread/list", {
-    checkPendingAsync: true, includedThreadIds: rows.map((row) => row.id),
-  });
+  const list = () =>
+    call(bridge, "thread/list", {
+      checkPendingAsync: true,
+      includedThreadIds: rows.map((row) => row.id),
+    });
   const { data } = await list();
   assert.deepEqual(peeked, [{ hostId: "local", threadId: id }]);
   assert.equal(data[0].hasPendingAsync, true);
@@ -84,7 +100,10 @@ test("the list peeks only at eligible loaded metadata, without opening conversat
   assert.deepEqual(read.thread.officialRead, data[0].officialRead);
   bridge.managerId = "Dgwo";
   assert.equal((await list()).data[0].officialRead, undefined);
-  assert.deepEqual(await call(bridge, "thread/loaded/list", {}), { data: [id], nextCursor: "more" });
+  assert.deepEqual(await call(bridge, "thread/loaded/list", {}), {
+    data: [id],
+    nextCursor: "more",
+  });
   assert.equal(opened, 0);
   assert.deepEqual(requests, ["thread/list", "thread/read", "thread/list", "thread/loaded/list"]);
   await assert.rejects(call(bridge, "thread/readState/update", {}), /Unsupported operation/);
@@ -92,21 +111,32 @@ test("the list peeks only at eligible loaded metadata, without opening conversat
 
 test("the latest turn exposes only status and a pending question marker, never its contents", async () => {
   const question = {
-    type: "agentMessage", delivery: "async", id: "question", questions: [{ title: "private" }],
+    type: "agentMessage",
+    delivery: "async",
+    id: "question",
+    questions: [{ title: "private" }],
   };
   const turn = { id: turnId, status: "inProgress", items: [question] };
   const live = { turnId, items: [question] };
   const client = {
     async sendRequest(method, args) {
       assert.equal(method, "thread/turns/list");
-      assert.deepEqual(args, { threadId: id, limit: 1, itemsView: "summary", sortDirection: "desc" });
+      assert.deepEqual(args, {
+        threadId: id,
+        limit: 1,
+        itemsView: "summary",
+        sortDirection: "desc",
+      });
       return { data: [turn, { id: "other" }] };
     },
     getConversation: () => ({ threadId: id, turnHistory: { entitiesByKey: { live } } }),
   };
   const latest = async () => {
     const { data } = await call({ client }, "thread/turns/list", {
-      threadId: id, limit: 8, itemsView: "all", questionState: true,
+      threadId: id,
+      limit: 8,
+      itemsView: "all",
+      questionState: true,
     });
     assert.equal(data.length, 1);
     assert(!JSON.stringify(data).includes("private"));

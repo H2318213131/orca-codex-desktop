@@ -11,7 +11,9 @@ const flush = () => new Promise(setImmediate);
 
 function fixture(t, options = {}) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const listeners = new Set(), calls = [], readers = [];
+  const listeners = new Set(),
+    calls = [],
+    readers = [];
   const client = {
     subscribe({ type, key, methods, listener }) {
       assert.equal(type, "notification");
@@ -21,7 +23,9 @@ function fixture(t, options = {}) {
       listeners.add(listener);
       return { [Symbol.dispose]: () => listeners.delete(listener) };
     },
-    sendRequest() { assert.fail("unexpected history or metadata read"); },
+    sendRequest() {
+      assert.fail("unexpected history or metadata read");
+    },
     ...options,
   };
   const bridge = { client };
@@ -31,7 +35,8 @@ function fixture(t, options = {}) {
   };
   const watch = desktopWatcher(request);
   function open(threadId = id) {
-    const view = new AbortController(), frames = [];
+    const view = new AbortController(),
+      frames = [];
     const closed = watch(threadId, view.signal, (event) => frames.push(event));
     const reader = { view, frames, closed };
     readers.push(reader);
@@ -43,7 +48,8 @@ function fixture(t, options = {}) {
     assert.equal(listeners.size, 0);
   });
   function emit(method, params = {}) {
-    for (const listener of listeners) listener({ method, params: { threadId: id, turnId, ...params } });
+    for (const listener of listeners)
+      listener({ method, params: { threadId: id, turnId, ...params } });
   }
   async function advance(ms) {
     await flush();
@@ -77,13 +83,16 @@ test("two views share one local subscriber and independently release their curso
   assert.equal(listeners.size, 1);
   emit("item/agentMessage/delta", { threadId: randomUUID(), itemId: "answer", delta: "other" });
   emit("item/agentMessage/delta", { hostId: "remote", itemId: "answer", delta: "other" });
-  for (const delta of ["接", "着", "读"]) emit("item/agentMessage/delta", { itemId: "answer", delta });
+  for (const delta of ["接", "着", "读"])
+    emit("item/agentMessage/delta", { itemId: "answer", delta });
   await advance(100);
   assert.equal(b.frames.length, 2);
   assert.equal(b.frames[1].streams[0].text, "开😀头接着读");
   assert.equal(a.frames.length, 3);
   emit("item/completed", { item: { id: "answer" } });
-  emit("item/started", { item: { type: "userMessage", clientId: randomUUID(), content: "private" } });
+  emit("item/started", {
+    item: { type: "userMessage", clientId: randomUUID(), content: "private" },
+  });
   emit("item/started", { item: { type: "commandExecution", id: "cmd", command: "private" } });
   emit("item/commandExecution/outputDelta", { itemId: "cmd", delta: "private" });
   await advance(100);
@@ -96,7 +105,8 @@ test("two views share one local subscriber and independently release their curso
 
 test("pure queue batches do not dirty history and account changes supersede buffered text", async (t) => {
   const { open, emit, advance, listeners } = fixture(t);
-  const a = open(), b = open(randomUUID());
+  const a = open(),
+    b = open(randomUUID());
   await advance(0);
   emit("thread/queue/changed");
   emit("thread/queue/changed");
@@ -122,12 +132,23 @@ test("pure queue batches do not dirty history and account changes supersede buff
 
 test("joining mid-reply accepts only a matching baseline, once, and fences a retired probe", async (t) => {
   const snapshot = (text) => ({
-    hostId: "local", threadId: id,
-    turnHistory: { entitiesByKey: new Map([["turn", {
-      status: "inProgress", turnId, items: [{ type: "agentMessage", id: "a", text }],
-    }]]) },
+    hostId: "local",
+    threadId: id,
+    turnHistory: {
+      entitiesByKey: new Map([
+        [
+          "turn",
+          {
+            status: "inProgress",
+            turnId,
+            items: [{ type: "agentMessage", id: "a", text }],
+          },
+        ],
+      ]),
+    },
   });
-  const stale = Promise.withResolvers(), late = Promise.withResolvers();
+  const stale = Promise.withResolvers(),
+    late = Promise.withResolvers();
   const snapshots = [stale.promise, snapshot("tail"), snapshot("early tailtail"), late.promise];
   const { open, emit, advance } = fixture(t, { getConversation: () => snapshots.shift() });
   const a = open();
@@ -163,17 +184,25 @@ test("unsupported, cancelled, malformed, or lost subscriptions cannot expose unt
   view.abort();
   const unexpected = () => assert.fail("unexpected subscription");
   assert.equal(await desktopWatcher(unexpected)(id, view.signal, unexpected), "closed");
-  assert.equal(await desktopWatcher(unexpected)("bad", new AbortController().signal, unexpected), "unsupported");
+  assert.equal(
+    await desktopWatcher(unexpected)("bad", new AbortController().signal, unexpected),
+    "unsupported",
+  );
   const results = [];
   const watch = desktopWatcher(async ({ version, stop }) => {
     if (stop) return {};
     if (version) throw Error("closed");
     return {
-      status: "ok", version: "first", incremental: true,
+      status: "ok",
+      version: "first",
+      incremental: true,
       streams: [{ turnId, itemId: "a", text: "private", command: "private" }],
     };
   });
-  assert.equal(await watch(id, new AbortController().signal, (event) => results.push(event)), "disconnected");
+  assert.equal(
+    await watch(id, new AbortController().signal, (event) => results.push(event)),
+    "disconnected",
+  );
   assert.deepEqual(results, [{ kind: "ready" }]);
 });
 
@@ -192,7 +221,11 @@ test("unacknowledged and late subscription handles are reclaimed without a histo
   bridge.client.subscribe = () => late.promise;
   const opening = request(target);
   await request({ ...target, stop: true });
-  late.resolve({ [Symbol.dispose]() { released++; } });
+  late.resolve({
+    [Symbol.dispose]() {
+      released++;
+    },
+  });
   assert.equal((await opening).status, "unavailable");
   assert.equal(released, 1);
 });

@@ -35,6 +35,14 @@ node node_modules/typescript/bin/tsc -p plugin --noEmit
 
 检查面板首次打开只加载目录，普通模式给出明确提示，点「启动并连接」可以恢复，已发出的消息不会因重连而重复提交。用合成数据核对等待状态、最近和置顶、上下文、Markdown、侧聊，以及独立的 Skydive 授权。截图和完整面板检查报告只使用 [模拟场景](../plugin/src/panel.check.ts)。真实目录检查只记录数量和结果，不保留项目名、标题和会话编号。
 
+## 监听与回执回归
+
+用模拟的 Desktop 和临时数据库检查订阅先于首屏、身份切换、慢请求、非前台面板、无活动监听、重连不重发与同文重输。测试只替换外部 I/O。面板事件测试让长驻请求在隐藏或撤权后结束，再等待宿主空闲。读端回归可单独运行。
+
+```powershell
+node --test --test-concurrency=1 tests/reader.test.mjs tests/desktop-watch.test.mjs tests/desktop-channel.test.mjs tests/panel-session.test.mjs tests/send.test.mjs
+```
+
 ## 打包和验收
 
 使用合成会话核对设置默认关闭、原有发送权限不扩大、确认前取消、切换目标、停用再启用和过期版本。仅在获得授权的专用空会话上实测权限，完成后读回原始配置。MCP 不显示工具参数、认证细节和错误原文。每次只发送一次设置变更，回执延迟时只重读状态。

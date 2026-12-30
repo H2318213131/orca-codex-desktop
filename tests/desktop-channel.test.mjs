@@ -69,7 +69,10 @@ export default class Desktop extends EventEmitter {
       c: { tR6j: { exports: { p: {} } } },
       m: { tR6j: () => "AppServerManager RPC is unavailable" },
     };
-    return Function("load", "document", "window",
+    return Function(
+      "load",
+      "document",
+      "window",
       "return " + expression.replace("import(script.src)", "load(script.src)"),
     )(
       async () => ({ __webpack_require__: runtime }),
@@ -89,7 +92,10 @@ export default class Desktop extends EventEmitter {
     else {
       assert.equal(method, "Runtime.callFunctionOn");
       const invoke = Function("return (" + params.functionDeclaration + ")")();
-      result = invoke.apply(this.handles.get(params.objectId), params.arguments?.map((a) => a.value));
+      result = invoke.apply(
+        this.handles.get(params.objectId),
+        params.arguments?.map((a) => a.value),
+      );
     }
     if (params.awaitPromise) result = await result;
     if (params.returnByValue) return reply({ result: { value: result } });
@@ -99,72 +105,80 @@ export default class Desktop extends EventEmitter {
   }
 }
 
-test("CDP runs subscriptions and isolated calls on one verified socket and retires broken peers", {
-  skip: process.platform !== "win32",
-}, async (t) => {
-  const url = import.meta.resolve("../provider/bridge/connection.ts") + "?fixture";
-  const edges = new Set(["node:net", "ws", "./endpoint.ts", "./windows.ts"]);
-  const hooks = registerHooks({
-    resolve(specifier, context, next) {
-      if (context.parentURL === url && edges.delete(specifier))
-        return { url: import.meta.url, shortCircuit: true };
-      return next(specifier, context);
-    },
-  });
-  const api = await import(url).finally(() => hooks.deregister());
-  assert.equal(edges.size, 0, "all I/O must be mocked before connecting");
-  t.after(() => api.closeDesktopPeer());
-  const acquire = (key = "test") => api.acquireDesktopPeer(key, 19643);
-  const [a, b] = await Promise.all([acquire(), acquire()]);
-  assert.equal(sockets.length, 1);
-  const socket = sockets[0];
-  const signal = new AbortController().signal;
-  const id = randomUUID();
-  const frames = [];
-  const first = a.watch(id, signal, (event) => frames.push(event));
-  const other = b.watch(id, signal, () => {});
-  await flush();
-  assert.equal(socket.listeners.size, 1);
-  assert.deepEqual(frames, [{ kind: "ready" }]);
-  await assert.rejects(b.call("thread/read", { threadId: id }), /unavailable/);
-  assert.equal(a.retired.aborted, false);
-  const c = await acquire();
-  await c.call("thread/list", {});
-  c.close();
-  assert.equal(sockets.length, 1);
-  assert.deepEqual(socket.requests, ["thread/read", "thread/list"]);
-  assert.equal(socket.handles.size, 1);
-  a.close();
-  assert.equal(await first, "closed");
-  assert.equal(socket.listeners.size, 1);
-  const replacement = await acquire("other-verifier");
-  assert.equal(await other, "disconnected");
-  assert.equal(socket.listeners.size, 0);
-  assert.equal(b.retired.aborted, true);
-  b.close();
-  assert.equal(sockets.length, 2);
+test(
+  "CDP runs subscriptions and isolated calls on one verified socket and retires broken peers",
+  {
+    skip: process.platform !== "win32",
+  },
+  async (t) => {
+    const url = import.meta.resolve("../provider/bridge/connection.ts") + "?fixture";
+    const edges = new Set(["node:net", "ws", "./endpoint.ts", "./windows.ts"]);
+    const hooks = registerHooks({
+      resolve(specifier, context, next) {
+        if (context.parentURL === url && edges.delete(specifier))
+          return { url: import.meta.url, shortCircuit: true };
+        return next(specifier, context);
+      },
+    });
+    const api = await import(url).finally(() => hooks.deregister());
+    assert.equal(edges.size, 0, "all I/O must be mocked before connecting");
+    t.after(() => api.closeDesktopPeer());
+    const acquire = (key = "test") => api.acquireDesktopPeer(key, 19643);
+    const [a, b] = await Promise.all([acquire(), acquire()]);
+    assert.equal(sockets.length, 1);
+    const socket = sockets[0];
+    const signal = new AbortController().signal;
+    const id = randomUUID();
+    const frames = [];
+    const first = a.watch(id, signal, (event) => frames.push(event));
+    const other = b.watch(id, signal, () => {});
+    await flush();
+    assert.equal(socket.listeners.size, 1);
+    assert.deepEqual(frames, [{ kind: "ready" }]);
+    await assert.rejects(b.call("thread/read", { threadId: id }), /unavailable/);
+    assert.equal(a.retired.aborted, false);
+    const c = await acquire();
+    await c.call("thread/list", {});
+    c.close();
+    assert.equal(sockets.length, 1);
+    assert.deepEqual(socket.requests, ["thread/read", "thread/list"]);
+    assert.equal(socket.handles.size, 1);
+    a.close();
+    assert.equal(await first, "closed");
+    assert.equal(socket.listeners.size, 1);
+    const replacement = await acquire("other-verifier");
+    assert.equal(await other, "disconnected");
+    assert.equal(socket.listeners.size, 0);
+    assert.equal(b.retired.aborted, true);
+    b.close();
+    assert.equal(sockets.length, 2);
 
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const lost = replacement.watch(id, signal, () => {});
-  await flush();
-  const slow = await acquire("other-verifier");
-  sockets[1].subscribing = Promise.withResolvers();
-  const unsupported = slow.watch(randomUUID(), signal, () => assert.fail("late registration"));
-  t.mock.timers.tick(6000);
-  assert.equal(await unsupported, "unsupported");
-  assert.equal(replacement.retired.aborted, false);
-  slow.close();
-  let released = 0;
-  sockets[1].subscribing.resolve({ [Symbol.dispose]() { released++; } });
-  await flush();
-  assert.equal(released, 1);
-  assert.equal(sockets[1].readyState, Desktop.OPEN);
-  sockets[1].terminate();
-  assert.equal(await lost, "disconnected");
-  assert.equal(replacement.retired.aborted, true);
-  replacement.close();
-  t.mock.timers.tick(60_000);
-  await flush();
-  t.mock.timers.tick(60_000);
-  assert.equal(sockets[1].listeners.size, 0);
-});
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const lost = replacement.watch(id, signal, () => {});
+    await flush();
+    const slow = await acquire("other-verifier");
+    sockets[1].subscribing = Promise.withResolvers();
+    const unsupported = slow.watch(randomUUID(), signal, () => assert.fail("late registration"));
+    t.mock.timers.tick(6000);
+    assert.equal(await unsupported, "unsupported");
+    assert.equal(replacement.retired.aborted, false);
+    slow.close();
+    let released = 0;
+    sockets[1].subscribing.resolve({
+      [Symbol.dispose]() {
+        released++;
+      },
+    });
+    await flush();
+    assert.equal(released, 1);
+    assert.equal(sockets[1].readyState, Desktop.OPEN);
+    sockets[1].terminate();
+    assert.equal(await lost, "disconnected");
+    assert.equal(replacement.retired.aborted, true);
+    replacement.close();
+    t.mock.timers.tick(60_000);
+    await flush();
+    t.mock.timers.tick(60_000);
+    assert.equal(sockets[1].listeners.size, 0);
+  },
+);

@@ -11,6 +11,7 @@ import { invokeDesktop } from "../provider/bridge/page.ts";
 import { desktopReader } from "../provider/bridge/reader.ts";
 import { directory } from "../provider/bridge/threads.ts";
 import { desktopWatcher } from "../provider/bridge/watch.ts";
+import { register } from "../plugin/worker/main.mjs";
 
 const invoke = Function("return (" + invokeDesktop + ")")();
 
@@ -234,93 +235,194 @@ async function observing(f) {
   return { controller, frames, closed, emit, turnId };
 }
 
-test("a live reader rechecks text on its own lease without rereading history", { timeout: 5000 }, async (t) => {
-  const f = await fixture(t);
-  const { controller, frames, closed, emit, turnId } = await observing(f);
-  try {
-    assert.equal(f.connected, 2);
-    assert.equal(f.closed, 1);
-    assert.deepEqual(frames, [{ kind: "ready" }]);
-    const baseline = f.calls.length;
-    await emit("thread/status/changed");
-    assert.deepEqual(frames.at(-1), { kind: "change" });
-    assert.equal(f.calls.length, baseline);
-    await emit("item/started", { item: { id: "a", type: "agentMessage", text: "start" } });
-    assert.deepEqual(frames.at(-1).streams, [{ turnId, itemId: "a", text: "start" }]);
-    assert.deepEqual(f.calls.slice(baseline).map((r) => r.method), ["thread/list", "thread/read"]);
-    const afterText = f.calls.length;
-    await emit("thread/queue/changed");
-    assert.equal(f.calls.length, afterText);
-    assert.equal(frames.length, 3);
-    f.before = () => { throw Error("temporary"); };
-    await emit("item/agentMessage/delta", { itemId: "a", delta: "..." });
-    assert.deepEqual(frames.at(-1), { kind: "change" });
-    f.before = undefined;
-    await emit("item/agentMessage/delta", { itemId: "a", delta: "next" });
-    assert.equal(frames.at(-1).streams[0].text, "start...next");
-    f.before = (method) => {
-      if (method === "thread/read") f.user = "another-account";
-    };
-    await emit("item/agentMessage/delta", { itemId: "a", delta: "private" });
-    assert.equal(await closed, "identity");
-    assert.equal(frames.length, 5);
-    assert.equal(f.requests("thread/items/list").length, 1);
-  } finally {
-    controller.abort();
-    await closed;
-  }
-});
-
-test("a late registration cannot authorize a new account or a replacement peer", { timeout: 5000 }, async (t) => {
-  for (const reason of ["identity", "disconnected"]) {
+test(
+  "the real Worker hands the first verified page to its own live Desktop cursor",
+  { timeout: 10000 },
+  async (t) => {
     const f = await fixture(t);
-    const controller = new AbortController();
-    if (reason === "identity") f.beforeWatch = () => { f.user = "switched"; };
-    await assert.rejects(f.read(f.roots[0].id, {
-      signal: controller.signal,
-      async onVerified(_scope, observe) {
-        if (reason === "disconnected") f.lifetime = new AbortController();
-        const result = await observe(controller.signal, () => assert.fail("late registration"));
-        assert.equal(result, reason);
-        controller.abort();
+    const thread = f.roots[0],
+      id = thread.id,
+      turnId = randomUUID();
+    thread.status = { type: "active" };
+    f.turns.set(id, { id: turnId, status: "inProgress" });
+    f.items = history(turnId, 75);
+    const received = [];
+    let next, handler;
+    const stop = register(
+      {
+        settings: { get: async () => false },
+        panels: {
+          handle(_name, run) {
+            handler = run;
+          },
+          post(name, data, options) {
+            received.push({ name, data, panel: options.panel });
+            next?.resolve(data);
+          },
+        },
       },
-    }), { name: "AbortError" });
-    assert.equal(f.requests("thread/items/list").length, 0);
-    assert.equal(f.cursors.length, reason === "identity" ? 2 : 0);
-  }
-});
-
-test("a moving path or cancellation during metadata checks cannot publish a queued frame", { timeout: 5000 }, async (t) => {
-  for (const moved of [true, false]) {
-    const f = await fixture(t);
-    const { controller, frames, closed, emit } = await observing(f);
+      async () => f,
+    );
+    const life = new AbortController();
+    const call = (kind, args = {}) =>
+      handler({ kind, ...args }, { panel: { id: "local" }, signal: life.signal });
+    const emit = async (method, params) => {
+      next = Promise.withResolvers();
+      for (const notify of f.listeners)
+        notify({ method, params: { threadId: id, turnId, ...params } });
+      return next.promise;
+    };
     try {
-      if (moved) {
-        f.roots[0].cwd = join(f.home, "other");
-        const db = new DatabaseSync(f.path);
-        try {
-          db.prepare("UPDATE local_thread_catalog SET cwd=?").run(f.roots[0].cwd);
-        } finally {
-          db.close();
-        }
-      } else {
-        const count = f.cursors.length;
-        f.before = async () => {
-          await setImmediate();
-          assert.equal(f.cursors.length, count);
-          controller.abort();
-        };
-      }
-      await emit("item/started", { item: { type: "agentMessage", id: "a", text: "private" } });
-      assert.equal(await closed, moved ? "identity" : "closed");
+      assert.equal((await call("list")).threads.length, 1);
+      assert.equal(f.requests("thread/items/list").length, 0);
+      f.before = (method) => {
+        if (method === "thread/items/list") assert.equal(f.listeners.size, 1);
+      };
+      const page = await call("read", { id, visit: 1 });
+      assert(page.token && page.before);
+      assert.equal(page.messages.length, 40);
+      assert(!("verifiedCwd" in page || "readingScope" in page));
+      const token = page.token;
+      const following = call("follow", { id, token });
+      const opened = await emit("item/started", {
+        item: { id: "x", type: "agentMessage", text: "前缀" },
+      });
+      assert.equal(opened.dirty, true);
+      const delta = await emit("item/agentMessage/delta", { itemId: "x", delta: "，后续" });
+      assert.equal(delta.dirty, false);
+      assert.equal(delta.streams[0].text, "前缀，后续");
+      assert(received.every((e) => e.panel === "local" && e.data.token === token));
+      assert.equal(f.requests("thread/items/list").length, 1);
+      const older = await call("older", { id, token, before: page.before });
+      assert.deepEqual(
+        [...older.messages, ...page.messages].map((m) => Number(m.id)),
+        Array.from({ length: 75 }, (_, i) => i + 1),
+      );
+      assert.equal(f.listeners.size, 1);
+      f.user = "changed";
+      const lost = await emit("item/agentMessage/delta", { itemId: "x", delta: "unavailable" });
+      assert.deepEqual(lost, { token, revoked: true });
+      assert.equal((await following).live, "identity");
+      assert.equal(f.listeners.size, 0);
+      assert.equal(f.requests("thread/items/list").length, 2);
+    } finally {
+      life.abort();
+      stop();
+      await setImmediate();
+    }
+  },
+);
+
+test(
+  "a live reader rechecks text on its own lease without rereading history",
+  { timeout: 5000 },
+  async (t) => {
+    const f = await fixture(t);
+    const { controller, frames, closed, emit, turnId } = await observing(f);
+    try {
+      assert.equal(f.connected, 2);
+      assert.equal(f.closed, 1);
       assert.deepEqual(frames, [{ kind: "ready" }]);
+      const baseline = f.calls.length;
+      await emit("thread/status/changed");
+      assert.deepEqual(frames.at(-1), { kind: "change" });
+      assert.equal(f.calls.length, baseline);
+      await emit("item/started", { item: { id: "a", type: "agentMessage", text: "start" } });
+      assert.deepEqual(frames.at(-1).streams, [{ turnId, itemId: "a", text: "start" }]);
+      assert.deepEqual(
+        f.calls.slice(baseline).map((r) => r.method),
+        ["thread/list", "thread/read"],
+      );
+      const afterText = f.calls.length;
+      await emit("thread/queue/changed");
+      assert.equal(f.calls.length, afterText);
+      assert.equal(frames.length, 3);
+      f.before = () => {
+        throw Error("temporary");
+      };
+      await emit("item/agentMessage/delta", { itemId: "a", delta: "..." });
+      assert.deepEqual(frames.at(-1), { kind: "change" });
+      f.before = undefined;
+      await emit("item/agentMessage/delta", { itemId: "a", delta: "next" });
+      assert.equal(frames.at(-1).streams[0].text, "start...next");
+      f.before = (method) => {
+        if (method === "thread/read") f.user = "another-account";
+      };
+      await emit("item/agentMessage/delta", { itemId: "a", delta: "private" });
+      assert.equal(await closed, "identity");
+      assert.equal(frames.length, 5);
       assert.equal(f.requests("thread/items/list").length, 1);
     } finally {
       controller.abort();
       await closed;
     }
-  }
-});
+  },
+);
+
+test(
+  "a late registration cannot authorize a new account or a replacement peer",
+  { timeout: 5000 },
+  async (t) => {
+    for (const reason of ["identity", "disconnected"]) {
+      const f = await fixture(t);
+      const controller = new AbortController();
+      if (reason === "identity")
+        f.beforeWatch = () => {
+          f.user = "switched";
+        };
+      await assert.rejects(
+        f.read(f.roots[0].id, {
+          signal: controller.signal,
+          async onVerified(_scope, observe) {
+            if (reason === "disconnected") f.lifetime = new AbortController();
+            const result = await observe(controller.signal, () => assert.fail("late registration"));
+            assert.equal(result, reason);
+            controller.abort();
+          },
+        }),
+        { name: "AbortError" },
+      );
+      assert.equal(f.requests("thread/items/list").length, 0);
+      assert.equal(f.cursors.length, reason === "identity" ? 2 : 0);
+    }
+  },
+);
+
+test(
+  "a moving path or cancellation during metadata checks cannot publish a queued frame",
+  { timeout: 5000 },
+  async (t) => {
+    for (const moved of [true, false]) {
+      const f = await fixture(t);
+      const { controller, frames, closed, emit } = await observing(f);
+      try {
+        if (moved) {
+          f.roots[0].cwd = join(f.home, "other");
+          const db = new DatabaseSync(f.path);
+          try {
+            db.prepare("UPDATE local_thread_catalog SET cwd=?").run(f.roots[0].cwd);
+          } finally {
+            db.close();
+          }
+        } else {
+          const count = f.cursors.length;
+          f.before = async () => {
+            await setImmediate();
+            assert.equal(f.cursors.length, count);
+            controller.abort();
+          };
+        }
+        await emit("item/started", { item: { type: "agentMessage", id: "a", text: "private" } });
+        assert.equal(await closed, moved ? "identity" : "closed");
+        assert.deepEqual(frames, [{ kind: "ready" }]);
+        assert.equal(f.requests("thread/items/list").length, 1);
+      } finally {
+        controller.abort();
+        await closed;
+      }
+    }
+  },
+);
 
 function history(turnId, length) {
   return Array.from({ length }, (_, i) => ({
@@ -687,6 +789,27 @@ test("changed local snapshots invalidate the earlier grant; concurrent readers s
   };
   await assert.rejects(f.read(id), { code: "forbidden" });
   assert.equal((await desktopCatalog(f.home)).rows.length, 0);
+});
+
+test("a native cursor cannot move to another verified directory between two pages", async (t) => {
+  const f = await fixture(t);
+  const { id } = f.roots[0];
+  f.items = history(randomUUID(), 65);
+  const first = await f.read(id);
+  assert(first.verifiedCwd && first.nextCursor);
+  f.roots[0].cwd = join(f.home, "other");
+  const db = new DatabaseSync(f.path);
+  try {
+    db.prepare("UPDATE local_thread_catalog SET cwd=?").run(f.roots[0].cwd);
+  } finally {
+    db.close();
+  }
+  const previous = { readingScope: first.readingScope, expectedCwd: first.verifiedCwd };
+  await assert.rejects(f.read(id, { ...previous, cursor: first.nextCursor }), {
+    code: "forbidden",
+  });
+  await assert.rejects(f.read(id, { ...previous, refresh: true }), { code: "forbidden" });
+  assert.equal(f.requests("thread/items/list").length, 1);
 });
 
 test("large JSON-escaped Unicode pages advance from Desktop's reduced page, not a local slice", async (t) => {

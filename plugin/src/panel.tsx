@@ -24,7 +24,14 @@ import {
   Progress,
   type PanelContext,
 } from "orca";
-import type { Action, Catalog, Chat, Page } from "./protocol";
+import type { Action, Catalog, Chat, Page, Reply } from "./protocol";
+import {
+  createNonSecureContextUuid,
+  createCodexSubmission,
+  codexSubmissionAccepted,
+} from "./submission";
+import { followChat } from "./follow";
+import { liveMessages, textWindows } from "./timeline";
 import { setupSkydive, Skydive, SkydiveEntry, skydiveOpen } from "./Skydive";
 import { SessionControls, showSessionView } from "./SessionControls";
 
@@ -38,29 +45,96 @@ const notice = atom("");
 const search = atom("");
 const filter = atom("");
 const offset = atom(0);
-const drafts = atom<Record<string, string>>({});
-const uncertain = atom(false);
+const drafts = atom<Record<string, { text: string }>>({});
 const view = atom("all");
 const diagnostic = atom("");
 export { catalog, selection, transcript };
 let generation = 0;
-let lifetime: AbortSignal | undefined;
-export function setup(context: PanelContext) {
-  lifetime = context.signal;
+const older = atom<Page | null>(null);
+const portion = atom(0);
+const replies = atom<Reply[]>([]);
+const uncertain = atom<Record<string, boolean>>({});
+const submissions = new Map<string, ReturnType<typeof createCodexSubmission>>();
+let context: PanelContext | undefined;
+let live: ReturnType<typeof followChat> | undefined;
+let retry: ReturnType<typeof setTimeout> | undefined;
+let settle: ReturnType<typeof setTimeout> | undefined;
+let opening: { id: string; visit: number } | undefined;
+let wasVisible = false;
+
+function visible() {
+  return !!context && !context.signal.aborted && read(context.visible) && !read(skydiveOpen);
+}
+function disconnect() {
+  if (opening && !context?.signal.aborted) {
+    void plugin.request("desktop", { kind: "leave", ...opening }).catch(() => {});
+  }
+  opening = undefined;
+  live?.stop();
+  live = undefined;
+  clearTimeout(retry);
+  clearTimeout(settle);
+}
+function forgetPage() {
+  disconnect();
+  set(older, null);
+  set(portion, 0);
+  set(transcript, null);
+  set(replies, []);
+}
+function forgetOwner() {
+  back();
+  submissions.clear();
+  set(uncertain, {});
+  set(drafts, {});
+  set(catalog, null);
+  set(filter, "");
+  set(search, "");
+  set(view, "all");
+  set(diagnostic, "");
+}
+function revoked() {
+  forgetOwner();
+  set(notice, "账号或会话访问权限有变化，请重新读取目录。");
+}
+
+// Orca exposes visibility as a read-only atom. React to its transition after rendering.
+function syncVisibility() {
+  const shown = visible();
+  if (shown === wasVisible) return;
+  const mounted = context;
+  queueMicrotask(() => {
+    if (
+      !mounted ||
+      context !== mounted ||
+      mounted.signal.aborted ||
+      shown !== visible() ||
+      shown === wasVisible
+    )
+      return;
+    wasVisible = shown;
+    if (!shown) {
+      generation++;
+      forgetPage();
+      showSessionView(null);
+      set(pending, false);
+    } else {
+      const chat = read(selection);
+      if (chat) void open(chat);
+      else if (read(draftProject) === null) void run({ kind: "list" });
+    }
+  });
+}
+
+export function setup(mounted: PanelContext) {
+  context = mounted;
+  wasVisible = visible();
   setupSkydive(context);
   context.subscriptions.push(
     settings.onDidChange(async ({ key }) => {
       if (key === "codexHome") {
-        generation++;
-        back();
-        set(drafts, {});
-        set(catalog, null);
-        set(pending, false);
-        set(diagnostic, "");
-        set(filter, "");
-        set(search, "");
-        set(view, "all");
-        void run({ kind: "list" });
+        forgetOwner();
+        if (visible()) void run({ kind: "list" });
         return;
       }
       if (key === "allowSend") {
@@ -75,11 +149,13 @@ export function setup(context: PanelContext) {
         void run({ kind: "list" });
     }),
   );
-  void run({ kind: "list" });
+  if (wasVisible) void run({ kind: "list" });
   return () => {
     generation++;
+    disconnect();
+    submissions.clear();
     showSessionView(null);
-    lifetime = undefined;
+    context = undefined;
   };
 }
 const diagnoses: Record<string, string> = {
@@ -121,37 +197,248 @@ function key() {
   return read(selection)?.id ?? "new:" + read(draftProject);
 }
 function edit(text: string) {
-  set(drafts, { ...read(drafts), [key()]: text });
+  set(drafts, { ...read(drafts), [key()]: { text } });
 }
 function back() {
+  generation++;
+  forgetPage();
+  set(pending, false);
   showSessionView(null);
   set(choosingProject, false);
-  set(transcript, null);
   set(selection, null);
   set(draftProject, null);
   set(notice, "");
-  set(uncertain, false);
 }
-async function run(action: Action, next?: Chat) {
+function applyPage(chat: Chat, page: Page) {
+  const delivered = page.receipt;
+  if (delivered) submissions.get(chat.id)?.receive(delivered.request, delivered.state);
+  const patch = {
+    active: page.active || page.state === "waiting" || page.state === "permission",
+    state: page.state,
+    unread: page.unread,
+  };
+  const previous = read(selection);
+  set(selection, { ...(previous?.id === chat.id ? previous : chat), ...patch });
+  set(transcript, page);
+}
+
+function disconnected(chat: Chat, reason: string, failures: number) {
+  if (reason === "revoked") return revoked();
+  forgetPage();
+  showSessionView(null);
+  if (!visible() || reason === "closed") return;
+  const delay = [1000, 3500, 10000][failures];
+  const message = reason === "unlisted" ? "此会话暂时不在当前账号的目录中。" : labels.offline!;
+  set(notice, delay ? "暂时无法读取，正在重新连接…" : message);
+  if (delay) {
+    const current = generation;
+    retry = setTimeout(() => {
+      if (current === generation && visible() && read(selection)?.id === chat.id)
+        void open(chat, failures + 1);
+    }, delay);
+  }
+}
+
+async function open(chat: Chat, failures = 0) {
+  if (!visible()) return;
+  const attempt = ++generation;
+  const signal = context!.signal;
+  const current = () => attempt === generation && visible();
+  if (read(selection)?.id !== chat.id) forgetPage();
+  else disconnect();
+  set(selection, chat);
+  set(older, null);
+  set(portion, 0);
+  set(notice, "");
+  set(pending, true);
+  showSessionView(null);
+  opening = { id: chat.id, visit: attempt };
+  try {
+    const answer = await plugin.request(
+      "desktop",
+      { kind: "read", ...opening },
+      { signal, timeoutMs: 60000 },
+    );
+    if (opening?.visit === attempt) opening = undefined;
+    if (!current()) {
+      if ("messages" in answer && answer.token && !signal.aborted)
+        void plugin
+          .request("desktop", { kind: "leave", id: chat.id, token: answer.token })
+          .catch(() => {});
+      return;
+    }
+    if (!("messages" in answer)) {
+      const error = "error" in answer ? answer.error : "offline";
+      if (error === "stale") {
+        back();
+        await run({ kind: "list" });
+        set(notice, labels.stale!);
+        return;
+      }
+      return disconnected(chat, error, failures);
+    }
+    set(replies, []);
+    applyPage(chat, answer);
+    if (answer.token) {
+      let checked = false;
+      live = followChat(
+        chat.id,
+        answer.token,
+        signal,
+        current,
+        (page) => {
+          if (!current()) return;
+          const prior = read(transcript);
+          const tail = read(replies).filter(
+            (row) =>
+              row.turnId === page.latestTurnId &&
+              !page.messages.some(
+                (m) =>
+                  m.turnId === row.turnId &&
+                  m.id === row.itemId &&
+                  m.text.length >= row.text.length,
+              ),
+          );
+          set(replies, tail);
+          applyPage(chat, { ...page, sides: prior?.sides ?? [] });
+          if (!page.active && tail.length && !checked) {
+            checked = true;
+            settle = setTimeout(() => {
+              if (current()) void live?.refresh();
+            }, 500);
+          } else if (page.active) checked = false;
+        },
+        (rows) => {
+          if (current()) set(replies, rows);
+        },
+        (reason) => {
+          if (attempt === generation) disconnected(chat, reason, failures);
+        },
+      );
+    }
+  } catch {
+    if (current()) disconnected(chat, "offline", failures);
+  } finally {
+    if (generation === attempt) set(pending, false);
+  }
+}
+
+async function earlier(chat: Chat, page: Page) {
+  if (!page.before || read(pending) || !visible()) return;
+  const attempt = generation;
+  set(pending, true);
+  try {
+    const answer = await plugin.request(
+      "desktop",
+      {
+        kind: "older",
+        id: chat.id,
+        before: page.before,
+        ...(page.token ? { token: page.token } : {}),
+      },
+      { signal: context!.signal, timeoutMs: 60000 },
+    );
+    if (generation !== attempt || !visible()) return;
+    if ("messages" in answer) {
+      set(older, answer);
+      set(portion, 0);
+      set(notice, "");
+    } else if ("error" in answer && (answer.error === "revoked" || answer.error === "unlisted")) {
+      disconnected(chat, answer.error, 0);
+    } else set(notice, "更早的消息暂时不可用，可以返回最新消息后重试。");
+  } catch {
+    if (generation === attempt) set(notice, "无法读取更早的消息，当前内容已保留。");
+  } finally {
+    if (generation === attempt) set(pending, false);
+  }
+}
+
+function acknowledge(scope: string) {
+  const sent = submissions.get(scope);
+  sent?.clear(sent.snapshot()?.request);
+  submissions.delete(scope);
+  set(uncertain, { ...read(uncertain), [scope]: false });
+  set(notice, "");
+}
+
+async function sendText(chat: Chat | null, draft: string | null, text: string) {
+  const scope = key();
+  const before = read(drafts)[scope];
+  if (read(pending) || !visible() || !before || read(uncertain)[scope] || submissions.has(scope))
+    return;
+  const signal = context!.signal;
+  const attempt = generation;
+  const request = createNonSecureContextUuid();
+  const action: Action = chat
+    ? { kind: "send", id: chat.id, text, request }
+    : { kind: "create", project: draft || null, text, request };
+  const sent = createCodexSubmission();
+  submissions.set(scope, sent);
+  set(pending, true);
+  set(notice, "");
+  showSessionView(null);
+  let created: string | undefined;
+  let failure = "unconfirmed";
+  const result = await sent.send(
+    request,
+    async () => {
+      const answer = await plugin.request("desktop", action, { signal, timeoutMs: 120000 });
+      if ("id" in answer && (!chat || answer.id === chat.id)) {
+        created = answer.id;
+        return "started";
+      }
+      if ("error" in answer) failure = answer.error;
+      return failure === "unconfirmed" ? "unknown" : "unavailable";
+    },
+    () => {
+      if (signal.aborted || submissions.get(scope) !== sent) return;
+      if (read(drafts)[scope] === before) {
+        const next = { ...read(drafts) };
+        delete next[scope];
+        set(drafts, next);
+      }
+      submissions.delete(scope);
+      set(uncertain, { ...read(uncertain), [scope]: false });
+      if (key() === scope) set(notice, "已送达。");
+    },
+  );
+  if (signal.aborted) return;
+  if (submissions.get(scope) === sent) {
+    if (result === "unknown") set(uncertain, { ...read(uncertain), [scope]: true });
+    else submissions.delete(scope);
+  }
+  if (attempt !== generation) return;
+  set(pending, false);
+  if (!codexSubmissionAccepted(result)) {
+    if (failure === "revoked") return revoked();
+    set(notice, labels[failure] ?? labels.unconfirmed!);
+    return;
+  }
+  if (!chat && created) {
+    set(draftProject, null);
+    await open({ id: created, title: "新聊天", group: draft || "chats", active: true });
+  } else if (chat && !live) await open(chat);
+}
+
+async function run(action: Action) {
   if (read(pending)) return;
   if (action.kind !== "diagnose") showSessionView(null);
   set(choosingProject, false);
   const attempt = generation;
-  const signal = lifetime;
+  const signal = context?.signal;
   set(pending, true);
   set(notice, "");
-  const writing = action.kind === "create" || action.kind === "send";
   try {
     const answer = await plugin.request("desktop", action, {
       signal,
-      timeoutMs: writing || action.kind === "list" || action.kind === "connect" ? 120000 : 60000,
+      timeoutMs: action.kind === "list" || action.kind === "connect" ? 120000 : 60000,
     });
     if (attempt !== generation || signal?.aborted) return;
     if ("diagnostic" in answer) {
       set(diagnostic, answer.diagnostic);
     } else if ("error" in answer) {
       if (action.kind === "diagnose" || answer.error === "offline") set(diagnostic, "");
-      if (answer.error === "unconfirmed") set(uncertain, true);
+      if (answer.error === "revoked") return revoked();
       set(notice, labels[answer.error] ?? "操作未完成，请刷新重试。");
     } else if (action.kind === "inspect" && ("menu" in answer || "lines" in answer)) {
       if (read(selection)?.id === action.id)
@@ -171,6 +458,7 @@ async function run(action: Action, next?: Chat) {
       if ("menu" in details) showSessionView({ ...details, id: action.id });
       else set(notice, "更改已确认，重新读取会话设置失败。");
     } else if ("threads" in answer) {
+      if (answer.reset) forgetOwner();
       set(diagnostic, "");
       if (
         !["", "chats"].includes(read(filter)) &&
@@ -179,49 +467,22 @@ async function run(action: Action, next?: Chat) {
         set(filter, "");
       set(catalog, answer);
       set(offset, 0);
-    } else if ("messages" in answer) {
-      if (next) set(selection, next);
-      set(transcript, answer);
-      set(uncertain, false);
-    } else if ("id" in answer) {
-      edit("");
-      if (action.kind === "create") {
-        const item = {
-          id: answer.id,
-          title: "新聊天",
-          group: action.project ?? "chats",
-          active: true,
-        };
-        set(selection, item);
-        set(draftProject, null);
-      }
-      set(transcript, null);
-      set(notice, "已送达。点击刷新查看最新回复。");
     }
   } catch {
     if (attempt !== generation || signal?.aborted) return;
-    if (writing) set(uncertain, true);
     set(
       notice,
-      writing
-        ? labels.unconfirmed!
-        : action.kind === "configure"
-          ? labels.settingsUnknown!
-          : "无法连接插件进程，请检查插件授权后重试。",
+      action.kind === "configure"
+        ? labels.settingsUnknown!
+        : "无法连接插件进程，请检查插件授权后重试。",
     );
   } finally {
     if (attempt === generation) set(pending, false);
   }
 }
-function open(chat: Chat) {
-  return run({ kind: "read", id: chat.id }, chat);
-}
 function submit(chat: Chat | null, draft: string | null, text: string) {
   const entered = text.trim();
-  if (!entered.startsWith("/"))
-    return run(
-      chat ? { kind: "send", id: chat.id, text } : { kind: "create", project: draft || null, text },
-    );
+  if (!entered.startsWith("/")) return sendText(chat, draft, text);
   const name = entered.toLowerCase();
   if (name === "/new" || name === "/chat" || name === "/project") {
     if (name === "/project") {
@@ -276,6 +537,7 @@ function submit(chat: Chat | null, draft: string | null, text: string) {
 }
 
 export default function Panel() {
+  syncVisibility();
   if (read(skydiveOpen)) return <Skydive />;
   const data = read(catalog),
     chat = read(selection),
@@ -296,13 +558,22 @@ export default function Panel() {
   const all = (data?.threads ?? []).filter(
     (t) =>
       (scope === "all" ||
+        (scope === "unread" && t.unread) ||
         (scope === "recent" && t.recent) ||
         (scope === "pinned" && t.pinned) ||
         (scope === "active" && t.active)) &&
       (!group || t.group === group) &&
       [t.project, t.title].join(" ").toLowerCase().includes(query),
   );
-  const value = read(drafts)[key()] ?? "";
+  const value = read(drafts)[key()]?.text ?? "";
+  const prior = read(older);
+  const shown = prior ?? page;
+  const windows = textWindows(prior?.messages ?? (page ? liveMessages(page, read(replies)) : []));
+  const position = Math.min(read(portion), windows.length - 1);
+  const messages = windows[windows.length - 1 - position]!;
+  const checking = read(uncertain)[key()] === true;
+  const needsInput = page?.state === "waiting" || page?.state === "permission";
+  const canCompose = !page?.active && !needsInput;
   const writingAllowed = page?.enabled ?? data?.enabled ?? false;
   const project = data?.projects.find((p) => p.id === (draft ?? group));
   const refresh = () => (chat ? open(chat) : run({ kind: "list" }));
@@ -317,7 +588,9 @@ export default function Panel() {
         ) : null}
         <SkydiveEntry />
       </Row>
-      {busy ? <Spinner label="正在连接本机…" /> : null}
+      {busy ? (
+        <Spinner label={chat ? (page ? "正在处理…" : "正在读取会话…") : "正在连接本机…"} />
+      ) : null}
       {info ? (
         <Text tone={info.startsWith("已送达") || info.startsWith("已更新") ? "success" : "warning"}>
           {info}
@@ -360,7 +633,7 @@ export default function Panel() {
           <Row justify="between">
             <Button
               variant="ghost"
-              disabled={busy}
+              disabled={busy && !chat}
               onPress={() => {
                 back();
                 void run({ kind: "list" });
@@ -379,9 +652,18 @@ export default function Panel() {
           </Heading>
           {page ? (
             <Stack gap="sm">
-              <Text muted size="sm">
-                {page.active ? activity(page.state) + " · 刷新查看进度" : "最近的对话"}
-              </Text>
+              <Row gap="sm" wrap>
+                <Text muted size="sm">
+                  {page.active || needsInput ? activity(page.state) : "最近的对话"}
+                </Text>
+                {page.token ? <Badge tone="success">实时更新</Badge> : <Badge>手动刷新</Badge>}
+                {page.unread ? <Badge tone="warning">未读</Badge> : null}
+              </Row>
+              {needsInput ? (
+                <Text muted size="xs">
+                  请在官方 Codex Desktop 中处理这项请求。
+                </Text>
+              ) : null}
               {remaining !== null ? (
                 <Progress label={"上下文剩余 " + remaining + "%"} value={remaining} />
               ) : null}
@@ -406,12 +688,45 @@ export default function Panel() {
                   </Stack>
                 </Collapsible>
               ) : null}
-              {page.partial ? (
+              {chat && shown && (shown.before || prior || windows.length > 1) ? (
+                <Row gap="sm" wrap>
+                  {shown.before || position + 1 < windows.length ? (
+                    <Button
+                      variant="outline"
+                      disabled={busy}
+                      onPress={() => {
+                        if (position + 1 < windows.length) set(portion, position + 1);
+                        else void earlier(chat, shown);
+                      }}
+                    >
+                      更早的消息
+                    </Button>
+                  ) : null}
+                  {position > 0 ? (
+                    <Button variant="ghost" onPress={() => set(portion, position - 1)}>
+                      较新的消息
+                    </Button>
+                  ) : null}
+                  {prior || position > 0 ? (
+                    <Button
+                      variant="ghost"
+                      onPress={() => {
+                        set(older, null);
+                        set(portion, 0);
+                      }}
+                    >
+                      返回最新
+                    </Button>
+                  ) : null}
+                </Row>
+              ) : null}
+              {shown?.partial ? (
                 <Text muted size="xs">
-                  节选最近消息，完整记录请在官方 Desktop 中查看。
+                  官方应用仅返回了部分内容。
                 </Text>
               ) : null}
-              {page.messages.map((m, i) => (
+              {messages.length === 0 && prior ? <Text muted>这页没有文字消息。</Text> : null}
+              {messages.map((m, i) => (
                 <Card key={String(i)} title={m.user ? "你" : "Codex"}>
                   {m.user ? <Text>{m.text}</Text> : <Markdown content={m.text} />}
                 </Card>
@@ -432,6 +747,14 @@ export default function Panel() {
           ) : null}
           {writingAllowed ? (
             <Stack gap="sm">
+              {checking ? (
+                <Card title="发送结果待核对">
+                  <Text>请先在官方应用核对这条消息。核对后可继续编辑，不会自动重发。</Text>
+                  <Button variant="outline" onPress={() => acknowledge(key())}>
+                    我已在官方应用核对
+                  </Button>
+                </Card>
+              ) : null}
               <Textarea
                 label="消息"
                 rows={4}
@@ -467,13 +790,17 @@ export default function Panel() {
                   busy ||
                   read(choosingProject) ||
                   !value.trim() ||
-                  (!!page?.active && !value.trim().startsWith("/")) ||
-                  read(uncertain) ||
+                  (!canCompose && !value.trim().startsWith("/")) ||
+                  checking ||
                   !!(chat && !page)
                 }
                 onPress={() => void submit(chat, draft, value)}
               >
-                {page?.active && !value.trim().startsWith("/") ? "等待当前回合结束" : "发送"}
+                {!canCompose && !value.trim().startsWith("/")
+                  ? needsInput
+                    ? "等待处理"
+                    : "等待当前回合结束"
+                  : "发送"}
               </Button>
             </Stack>
           ) : (
@@ -500,6 +827,7 @@ export default function Panel() {
               { value: "all", label: "全部" },
               { value: "recent", label: data.recentLabel ?? "最近" },
               { value: "active", label: "进行中与待处理" },
+              { value: "unread", label: "未读" },
               ...(data.threads.some((t) => t.pinned) || scope === "pinned"
                 ? [{ value: "pinned", label: "置顶" }]
                 : []),
@@ -560,6 +888,7 @@ export default function Panel() {
                 onPress={() => void open(t)}
               >
                 <Row gap="xs">
+                  {t.unread ? <Badge tone="warning">未读</Badge> : null}
                   {t.active ? <Badge tone="warning">{activity(t.state)}</Badge> : null}
                   {t.updated ? <RelativeTime at={t.updated} /> : null}
                 </Row>

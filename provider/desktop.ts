@@ -4,6 +4,7 @@ import { join, isAbsolute, resolve } from "node:path";
 import { connect as connectSocket } from "node:net";
 import {
   acquireDesktopPeer,
+  closeDesktopPeer,
   DesktopConnectionError,
   openPeer,
   type DesktopPeer,
@@ -116,5 +117,5 @@ export function desktop(verifier: string, configuredHome = "") {
     );
     return { status: result.status, id: result.threadId };
   }
-  return { diagnose, catalog, read, send, start, ...sessionTools(cfg) };
+  return { diagnose, catalog, read, send, start, dispose: closeDesktopPeer, ...sessionTools(cfg) };
 }

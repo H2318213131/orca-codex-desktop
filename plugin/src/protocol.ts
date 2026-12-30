@@ -32,6 +32,7 @@ export type Chat = {
   state?: string;
   recent?: boolean;
   pinned?: boolean;
+  unread?: boolean;
   updated?: number;
 };
 export type Usage = {
@@ -44,8 +45,16 @@ export type Usage = {
   cached: number | null;
   reasoning: number | null;
 };
+export type Message = { user: boolean; text: string; id?: string; turnId?: string };
+export type Reply = { itemId: string; turnId: string; text: string };
+export type Change = { token: string; dirty?: boolean; streams?: Reply[]; revoked?: boolean };
 export type Page = {
-  messages: { user: boolean; text: string }[];
+  messages: Message[];
+  token?: string;
+  before?: string;
+  latestTurnId?: string;
+  unread?: boolean;
+  receipt?: { request: string; state: "received" | "completed" | "failed" | "interrupted" };
   active: boolean;
   state?: string;
   usage?: Usage;
@@ -54,6 +63,7 @@ export type Page = {
   enabled: boolean;
 };
 export type Catalog = {
+  reset?: boolean;
   projects: Project[];
   threads: Chat[];
   enabled: boolean;
@@ -70,13 +80,17 @@ export type Action =
   | { kind: "diagnose" }
   | { kind: "connect" }
   | { kind: "list" }
-  | { kind: "read"; id: string }
-  | { kind: "create"; project: string | null; text: string }
-  | { kind: "send"; id: string; text: string };
+  | { kind: "read"; id: string; visit: number }
+  | { kind: "refresh" | "follow"; id: string; token: string }
+  | { kind: "leave"; id: string; token?: string; visit?: number }
+  | { kind: "older"; id: string; token?: string; before: string }
+  | { kind: "create"; project: string | null; text: string; request: string }
+  | { kind: "send"; id: string; text: string; request: string };
 export type Result =
   | { menu: SessionMenu; canManage: boolean }
   | { lines: string[]; canManage: boolean }
   | { updated: true }
+  | { live: "closed" | "renew" | "identity" | "disconnected" | "unsupported" }
   | Catalog
   | Page
   | { id: string }
@@ -86,5 +100,8 @@ export type Result =
 declare module "orca" {
   interface PluginRequests {
     desktop: { input: Action; output: Result };
+  }
+  interface PluginPanelEvents {
+    "desktop.changed": Change;
   }
 }

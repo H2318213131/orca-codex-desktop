@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { register } from "../plugin/worker/main.mjs";
+import { randomUUID } from "node:crypto";
 test("fail closed on stale ids, unexpected commands, disabled writes and deactivation", async () => {
   let handle,
     enabled = false;
@@ -31,16 +32,28 @@ test("fail closed on stale ids, unexpected commands, disabled writes and deactiv
     }),
   );
   await handle({ kind: "list" });
-  const send = { kind: "send", text: "test", id: "allowed" };
+  const send = { kind: "send", text: "test", id: "allowed", request: randomUUID() };
   assert.deepEqual(await handle(send), { error: "readOnly" });
   enabled = true;
+  assert.deepEqual(await handle(send), { error: "stale" });
+  await handle({ kind: "read", id: send.id });
+  assert.deepEqual(await handle({ ...send, request: "" }), { error: "invalid" });
   assert.deepEqual(await handle({ ...send, id: "unlisted" }), { error: "stale" });
   assert.deepEqual(await handle({ ...send, text: "/compact" }), { error: "invalid" });
-  assert.deepEqual(await handle({ kind: "create", text: "t", project: "unknown" }), {
-    error: "stale",
-  });
+  assert.deepEqual(
+    await handle({ kind: "create", text: "t", project: "unknown", request: randomUUID() }),
+    {
+      error: "stale",
+    },
+  );
   assert.deepEqual(await handle(send), { id: "allowed" });
-  await handle({ kind: "create", text: "t", project: "p", revision: "fake" });
+  await handle({
+    kind: "create",
+    text: "t",
+    project: "p",
+    revision: "fake",
+    request: randomUUID(),
+  });
   dispose();
   assert.ok((await handle(send)).error);
   assert.deepEqual(calls, ["allowed", { id: "p", revision: "expected", name: "Test" }]);
@@ -108,6 +121,7 @@ test("changing the folder or disabling then restoring permission invalidates a p
     },
     async () => ({
       catalog: async () => ({ projects: [], threads: [{ id: "thread" }] }),
+      read: async () => ({ sides: [] }),
       send: async (id, text, allowed) => {
         observed.push(await allowed());
         for (const fn of listeners) fn({ key: action });
@@ -118,9 +132,13 @@ test("changing the folder or disabling then restoring permission invalidates a p
   );
   for (action of ["allowSend", "codexHome"]) {
     await handle({ kind: "list" });
-    assert.deepEqual(await handle({ kind: "send", text: "draft", id: "thread" }), {
-      error: "unconfirmed",
-    });
+    await handle({ kind: "read", id: "thread" });
+    assert.deepEqual(
+      await handle({ kind: "send", text: "draft", id: "thread", request: randomUUID() }),
+      {
+        error: "unconfirmed",
+      },
+    );
   }
   dispose();
   assert.deepEqual(observed, [true, false, true, false]);

@@ -31,6 +31,7 @@ type Observe = (signal: AbortSignal, publish: Parameters<Watch>[2]) => ReturnTyp
 type ReadOptions = {
   signal?: AbortSignal;
   readingScope?: string;
+  expectedCwd?: string;
   cursor?: string;
   refresh?: boolean;
   pending?: boolean;
@@ -312,15 +313,21 @@ export function desktopReader({ home, connect }: Config) {
           verified.status === "rejected" &&
           verified.reason instanceof DesktopScopeChanged &&
           verified.reason.reason !== "unlisted"
-        ) throw verified.reason;
+        )
+          throw verified.reason;
         if (owner.status === "rejected") throw owner.reason;
         const readingScope = desktopReadingScope(owner.value);
-        checkScope(prior ? prior.readingScope : options.readingScope ?? readingScope, owner.value);
+        checkScope(
+          prior ? prior.readingScope : (options.readingScope ?? readingScope),
+          owner.value,
+        );
         if (verified.status === "rejected") throw verified.reason;
         return { verified: verified.value, projects: owner.value, readingScope };
       };
       const first = await verifyPage(opening);
       const { verified: initial, projects, readingScope } = first;
+      if (options.expectedCwd && options.expectedCwd !== directory(initial.thread?.cwd))
+        throw new DesktopScopeChanged();
       if (readingScope && !cursor && !refresh) {
         await options.onVerified?.(
           readingScope,
@@ -346,9 +353,7 @@ export function desktopReader({ home, connect }: Config) {
       if (!cwd) throw unavailable();
       const sides = [];
       const attached =
-        children && sideGroup(latest, owner) === children.group
-          ? children.sideChats
-          : [];
+        children && sideGroup(latest, owner) === children.group ? children.sideChats : [];
       for (const child of attached) {
         try {
           rememberDesktopSide(child.id, { home, cwd, parent: id, persistent: true, tracked: true });
