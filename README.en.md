@@ -24,17 +24,17 @@
 
 ## Install on Windows
 
-This community plugin requires **Orca desktop 1.4.295 or later** and **Codex Desktop from the Microsoft Store** on the same PC. Sign in through Codex Desktop first. No Python, Node.js or Codex CLI setup is needed.
+This independently maintained plugin works with **[Orca](https://orca.dev/) desktop 1.4.295 or later** and **Codex Desktop from the Microsoft Store** on the same PC. Sign in through Codex Desktop first. No Python, Node.js or Codex CLI setup is needed.
 
 1. Download **codex-desktop-bridge-0.6.0.zip** under **Assets** on the [release page](https://github.com/H2318213131/orca-codex-desktop/releases/latest). Right-click the ZIP and choose **Extract All**.
-2. In Orca, choose **Plugins → Add plugin → From a folder…** (插件 → 添加插件 → 从文件夹…). Select the extracted **codex-desktop-bridge** folder that directly contains `orca-plugin.json`.
+2. In Orca, open **Settings → Plugins** (设置 → 插件). Turn on plugins if prompted, then choose **Add plugin → From a folder…** (添加插件 → 从文件夹…). Select the extracted **codex-desktop-bridge** folder that directly contains `orca-plugin.json`.
 3. Review the [permissions](#permissions-and-compatibility) and enable the plugin. Open **Codex Desktop** in the sidebar. The list loads automatically. Select a chat to load its recent messages.
 
 The panel is **只读** (read-only) by default. [Enable sending and session changes](#send-messages-and-change-settings) separately.
 
 ## Connection help
 
-At startup, the plugin reuses a verified connection or launches Codex in local debugging mode if it’s closed. The status bar notice disappears once connected.
+By default, the plugin checks the connection when you enable it and when Orca starts. It reuses the running Codex app if it can verify the connection. If Codex is closed, it starts the app in local debugging mode. The status bar notice disappears once connected.
 
 | Orca status | What to do |
 | --- | --- |
@@ -54,7 +54,7 @@ For manual startup, turn off **随 Orca 启动 Codex Desktop** (Start Codex Desk
 
 ## Read and follow conversations
 
-- **Find a chat.** Search by project or title, filter for recent, pinned, unread or active chats, and open linked `/btw` side chats. Browsing preserves **未读** (Unread) flags.
+- **Find a chat.** Search by project or title, filter for recent, pinned, unread, active or pending chats, and open linked `/btw` side chats. Browsing preserves **未读** (Unread) flags.
 - **Follow replies.** Look for **实时更新** (Live updates). In **手动刷新** (Manual refresh) mode, click **刷新** (Refresh). Browse history with **更早的消息** (Earlier messages) and **返回最新** (Back to latest).
 - **Check usage.** The chat shows remaining context. Open **状态与额度** (Status and usage) for the conversation ID and usage limits, or **MCP** for server names and tool counts.
 
@@ -67,7 +67,7 @@ In Orca’s plugin settings, enable the actions you need.
 - **允许在独立面板发送消息** (Allow sending). Click **刷新目录** (Refresh list). Reply to an idle chat with **发送** (Send). For a new conversation, select a project and click **项目内新建** (New in project), or use **新聊天** (New chat) without a project.
 - **允许手动更改会话设置** (Allow session changes). Open **会话设置** (Session settings) to pin or rename a chat, change models, adjust reasoning effort or switch permissions. Confirm each change carefully. **完全访问** (Full access) lets Codex run commands, edit files and access the network without asking each time. During a task, some permission changes take effect on the next turn.
 
-If you see **发送结果待核对** (Delivery unconfirmed), check Codex Desktop before clicking **我已在官方应用核对** (I checked in Codex Desktop). The draft stays in the open panel. The plugin never resends automatically.
+If you see **发送结果待核对** (Delivery unconfirmed), check Codex Desktop before clicking **我已在官方应用核对** (I checked in Codex Desktop). The plugin keeps your draft in the open panel and never resends it automatically. Save important drafts before closing the panel or upgrading.
 
 ## Optional Skydive controls
 
