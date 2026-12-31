@@ -1,5 +1,7 @@
 <h1 align="center">Codex Desktop for Orca</h1>
 
+<p align="center"><a href="README.en.md">English</a> / <strong>简体中文</strong></p>
+
 <p align="center"><strong>Orca 与 Codex Desktop 共享会话。</strong>在一端开始对话，换到另一端接着聊。</p>
 <p align="center">
   <strong><a href="https://github.com/H2318213131/orca-codex-desktop/releases/download/v0.6.0/codex-desktop-bridge-0.6.0.zip">下载 Windows 插件 0.6.0</a></strong>
